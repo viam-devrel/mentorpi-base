@@ -103,10 +103,15 @@ func TestFreshErrors(t *testing.T) {
 func TestOverReleaseIsHarmless(t *testing.T) {
 	stats := useFakePorts(t)
 	a, _ := acquire("/dev/rrc")
+	_, portA := stats()
 	a.release()
 	b, _ := acquire("/dev/rrc")
+	n := len(portA.written())
 	if err := a.release(); err != nil {
 		t.Fatal(err)
+	}
+	if len(portA.written()) != n {
+		t.Fatal("extra release wrote to the closed port")
 	}
 	c, _ := acquire("/dev/rrc")
 	if c != b {

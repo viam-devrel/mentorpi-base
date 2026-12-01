@@ -1,0 +1,195 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/golang/geo/r3"
+	"go.viam.com/rdk/components/base"
+	"go.viam.com/rdk/logging"
+)
+
+func intp(i int) *int { return &i }
+
+func newTestBase(t *testing.T, cfg BaseConfig) (*mentorBase, *fakePort) {
+	t.Helper()
+	stats := useFakePorts(t)
+	if cfg.WatchdogMS == nil {
+		cfg.WatchdogMS = intp(0)
+	}
+	b, err := newMentorBase(base.Named("b"), cfg, logging.NewTestLogger(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close(context.Background()) })
+	_, port := stats()
+	return b, port
+}
+
+func TestValidate(t *testing.T) {
+	bad := []BaseConfig{
+		{},
+		{Drive: "tank"},
+		{Drive: "mecanum", WatchdogMS: intp(100)},
+		{Drive: "mecanum", LinearScale: -1},
+	}
+	for _, c := range bad {
+		if _, _, err := c.Validate("p"); err == nil {
+			t.Errorf("%+v: want error", c)
+		}
+	}
+	for _, c := range []BaseConfig{{Drive: "mecanum"}, {Drive: "ackermann", WatchdogMS: intp(0)}, {Drive: "mecanum", WatchdogMS: intp(200)}} {
+		if _, _, err := c.Validate("p"); err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+func TestMecanumSetVelocityWritesWheelSpeeds(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	ctx := context.Background()
+	// +Y forward 200 mm/s → every wheel at 0.2/(π·0.065) rev/s, left side negated.
+	if err := b.SetVelocity(ctx, r3.Vector{Y: 200}, r3.Vector{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := mecanumRPS(b.geo, 0.2, 0, 0)
+	got := port.lastMotor(t)
+	for i := range got {
+		if !near(float64(got[i]), float64(float32(want[i]))) {
+			t.Fatalf("motor %d: %v want %v", i+1, got[i], want[i])
+		}
+	}
+	// +X (right) maps to Hiwonder's −vy.
+	b.SetVelocity(ctx, r3.Vector{X: 100}, r3.Vector{}, nil)
+	want = mecanumRPS(b.geo, 0, -0.1, 0)
+	if got := port.lastMotor(t); !near(float64(got[0]), float64(float32(want[0]))) {
+		t.Fatalf("lateral sign: %v want %v", got, want)
+	}
+	if moving, _ := b.IsMoving(ctx); !moving {
+		t.Fatal("IsMoving false after nonzero command")
+	}
+	b.Stop(ctx, nil)
+	if port.lastMotor(t) != ([4]float32{}) {
+		t.Fatal("Stop did not zero motors")
+	}
+}
+
+func TestScaleApplied(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum", LinearScale: 2})
+	b.SetVelocity(context.Background(), r3.Vector{Y: 100}, r3.Vector{}, nil)
+	want := mecanumRPS(b.geo, 0.2, 0, 0)
+	if got := port.lastMotor(t); !near(float64(got[2]), float64(float32(want[2]))) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestAckermannRejections(t *testing.T) {
+	b, _ := newTestBase(t, BaseConfig{Drive: "ackermann"})
+	ctx := context.Background()
+	if err := b.Spin(ctx, 90, 30, nil); !errors.Is(err, errSpinInPlace) {
+		t.Errorf("Spin: %v", err)
+	}
+	if err := b.SetVelocity(ctx, r3.Vector{}, r3.Vector{Z: 30}, nil); !errors.Is(err, errSpinInPlace) {
+		t.Errorf("SetVelocity turn-only: %v", err)
+	}
+	if err := b.SetVelocity(ctx, r3.Vector{X: 50, Y: 100}, r3.Vector{}, nil); !errors.Is(err, errLateral) {
+		t.Errorf("SetVelocity lateral: %v", err)
+	}
+}
+
+func lastServo(t *testing.T, p *fakePort) uint16 {
+	t.Helper()
+	fs := p.written()
+	for i := len(fs) - 1; i >= 0; i-- {
+		if fs[i].fn == funcPWMServo {
+			d := fs[i].data
+			return uint16(d[5]) | uint16(d[6])<<8
+		}
+	}
+	t.Fatal("no servo frame")
+	return 0
+}
+
+func TestAckermannServoEveryCommand(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "ackermann"})
+	ctx := context.Background()
+	b.SetVelocity(ctx, r3.Vector{Y: 100}, r3.Vector{Z: 30}, nil)
+	if lastServo(t, port) == 1500 {
+		t.Fatal("turning command left servo centered")
+	}
+	b.SetVelocity(ctx, r3.Vector{Y: 100}, r3.Vector{}, nil)
+	if s := lastServo(t, port); s != 1500 {
+		t.Fatalf("straight command servo %d, want 1500", s)
+	}
+}
+
+func TestAckermannSetPowerSteerOnly(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "ackermann"})
+	if err := b.SetPower(context.Background(), r3.Vector{}, r3.Vector{Z: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := lastServo(t, port); s != 2000 {
+		t.Errorf("servo %d, want 2000 (full left)", s)
+	}
+	if port.lastMotor(t) != ([4]float32{}) {
+		t.Error("steer-only drove the motors")
+	}
+}
+
+func TestMoveStraightTimedThenStops(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	start := time.Now()
+	if err := b.MoveStraight(context.Background(), 30, 100, nil); err != nil { // 0.3 s
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d < 280*time.Millisecond || d > 600*time.Millisecond {
+		t.Errorf("took %v, want ~300ms", d)
+	}
+	if port.lastMotor(t) != ([4]float32{}) {
+		t.Error("motors not stopped after move")
+	}
+	motorFrames := 0
+	for _, f := range port.written() {
+		if f.fn == funcMotor {
+			motorFrames++
+		}
+	}
+	if motorFrames < 4 { // initial stop + first command + ≥1 resend + final stop
+		t.Errorf("only %d motor frames; move should resend every 100ms", motorFrames)
+	}
+}
+
+func TestStopInterruptsMove(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	done := make(chan error)
+	go func() { done <- b.MoveStraight(context.Background(), 1000, 100, nil) }() // 10 s
+	time.Sleep(50 * time.Millisecond)
+	b.Stop(context.Background(), nil)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("MoveStraight did not return after Stop")
+	}
+	if port.lastMotor(t) != ([4]float32{}) {
+		t.Error("motors running after Stop")
+	}
+}
+
+func TestWatchdogStops(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum", WatchdogMS: intp(50)})
+	b.SetVelocity(context.Background(), r3.Vector{Y: 100}, r3.Vector{}, nil)
+	eventually(t, func() bool { return port.lastMotor(t) == ([4]float32{}) })
+	if moving, _ := b.IsMoving(context.Background()); moving {
+		t.Error("IsMoving true after watchdog stop")
+	}
+}
+
+func TestProperties(t *testing.T) {
+	b, _ := newTestBase(t, BaseConfig{Drive: "ackermann"})
+	p, _ := b.Properties(context.Background(), nil)
+	if !near(p.TurningRadiusMeters, 0.145) || !near(p.WidthMeters, 0.133) {
+		t.Errorf("%+v", p)
+	}
+}
