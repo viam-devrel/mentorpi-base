@@ -73,7 +73,7 @@ The A1 is not supported by nav-stack (no Ackermann planner).
 
 - `/dev/rrc` is a udev symlink from Hiwonder's image. On a stock OS the board (CH9102, USB id `1a86:55d4`) shows up as `/dev/ttyACM0` or `/dev/ttyUSB0`: set `serial_path`, or add a rule such as `SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", SYMLINK+="rrc", MODE="0666", ENV{ID_MM_PORT_IGNORE}="1"` in `/etc/udev/rules.d/99-rrc.rules`. The last part stops ModemManager probing the board, as Hiwonder's own rule does.
 - On Ubuntu, `brltty` can grab CH34x/CH910x serial chips and make the device disappear; `sudo apt remove brltty` if so.
-- The A1's rear motors turn opposite to Hiwonder's `ackermann.py` (found on the bench); `ackermannDriveSign` in `base.go` flips them. Mecanum strafe direction and Ackermann steering centre are fixed in code (`base.go`, `kinematics.go`); if the bench shows one reversed, it's a one-character sign change.
+- On the bench A1, both the rear motors and the steering ran opposite to Hiwonder's `ackermann.py`. `ackermannDriveSign` and `benchSteer` in `base.go` reverse them. Mecanum strafe direction and Ackermann steering centre are fixed in code (`base.go`, `kinematics.go`); if the bench shows one reversed, it's a one-character sign change.
 
 ## Develop
 

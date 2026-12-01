@@ -119,8 +119,8 @@ func TestAckermannServoEveryCommand(t *testing.T) {
 	b, port := newTestBase(t, BaseConfig{Drive: "ackermann"})
 	ctx := context.Background()
 	b.SetVelocity(ctx, r3.Vector{Y: 100}, r3.Vector{Z: 30}, nil)
-	if lastServo(t, port) == 1500 {
-		t.Fatal("turning command left servo centered")
+	if s := lastServo(t, port); s <= 1500 {
+		t.Fatalf("forward-left servo %d, want > 1500 (left on the bench A1)", s)
 	}
 	b.SetVelocity(ctx, r3.Vector{Y: 100}, r3.Vector{}, nil)
 	if s := lastServo(t, port); s != 1500 {
@@ -133,8 +133,8 @@ func TestAckermannSetPowerSteerOnly(t *testing.T) {
 	if err := b.SetPower(context.Background(), r3.Vector{}, r3.Vector{Z: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s := lastServo(t, port); s != 1178 {
-		t.Errorf("servo %d, want 1178 (full left: 1500 − 2000·29/180)", s)
+	if s := lastServo(t, port); s != 1822 {
+		t.Errorf("servo %d, want 1822 (full left on the bench A1: 1500 + 2000·29/180)", s)
 	}
 	if port.lastMotor(t) != ([4]float32{}) {
 		t.Error("steer-only drove the motors")
@@ -194,8 +194,8 @@ func TestAckermannMaxSteer2025(t *testing.T) {
 	if err := b.SetPower(context.Background(), r3.Vector{}, r3.Vector{Z: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s := lastServo(t, port); s != 1056 { // 1500 − 2000·40/180
-		t.Errorf("servo %d, want 1056", s)
+	if s := lastServo(t, port); s != 1944 { // 1500 + 2000·40/180
+		t.Errorf("servo %d, want 1944", s)
 	}
 	p, _ := b.Properties(context.Background(), nil)
 	if !near(p.TurningRadiusMeters, 0.145/math.Tan(40*math.Pi/180)) {

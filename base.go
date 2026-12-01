@@ -30,7 +30,7 @@ const (
 	// and the app's base controls send one command per keypress, which a watchdog cuts short.
 	defaultWatchdogMS = 0
 	// The bench A1 drove backwards with Hiwonder's motor signs (ackermann.py), so its rear motors
-	// are wired the other way round. Steering is unaffected.
+	// are wired the other way round.
 	ackermannDriveSign = -1.0
 )
 
@@ -172,7 +172,7 @@ func (b *mentorBase) sendLocked(vx, vy, w float64) error {
 		}
 		err = errors.Join(
 			wr(funcMotor, motorPayload(rps)),
-			wr(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(pulse)))),
+			wr(funcPWMServo, servoPayload(steerServoID, benchSteer(pulse))),
 		)
 	}
 	if err == nil {
@@ -242,7 +242,7 @@ func (b *mentorBase) SetPower(_ context.Context, linear, angular r3.Vector, _ ma
 		b.lastCmd, b.moving = time.Now(), false
 		err := errors.Join(
 			b.conn.writeRaw(funcMotor, motorPayload([4]float64{})),
-			b.conn.write(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(steerPulse(clamp1(angular.Z)*b.geo.maxSteer))))),
+			b.conn.write(funcPWMServo, servoPayload(steerServoID, benchSteer(steerPulse(clamp1(angular.Z)*b.geo.maxSteer)))),
 		)
 		if err == nil {
 			b.conn.setCmd(0, 0, 0)
@@ -407,3 +407,7 @@ func (b *mentorBase) Close(ctx context.Context) error {
 	})
 	return err
 }
+
+// benchSteer mirrors Hiwonder's steering pulse about centre: on the bench A1, their sign steered
+// right for a left command (left is above 1500 µs).
+func benchSteer(pulse float64) uint16 { return uint16(math.Round(3000 - pulse)) }
