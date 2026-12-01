@@ -51,15 +51,17 @@ There are no wheel encoders, so this is dead reckoning. While the base has been 
 { "serial_path": "/dev/ttyUSB0" }
 ```
 
-`serial_path` is optional and defaults to `/dev/ttyUSB0`. The LDROBOT LD19 at 230400 baud. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the LD19's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`). The LD19's USB adapter is a CP2102, so its `ttyUSB*` number can change; a udev symlink pins it:
+`serial_path` is optional and defaults to `/dev/ttyUSB0`. Works with the LDROBOT LD19 and the YDLIDAR T-mini Plus/Pro, both at 230400 baud. The protocol is detected from the first valid packet. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the lidar's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`).
+
+The lidar's `ttyUSB*` number can change, so pin it with a udev symlink. The MentorPi M1's T-mini sits behind a CH340 adapter (`1a86:7523`); an LD19 uses a CP2102 (`10c4:ea60`):
 
 ```
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="ldlidar"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="ldlidar"
 ```
 
-The fragment uses `/dev/ldlidar` for this reason. Don't point the lidar at the board's port: the board can also enumerate as `/dev/ttyUSB0`. viam-server runs as root, which can open a port another process already holds. The lidar would reset the board link to 230400 baud, and the IMU would go stale and base commands would be garbled with no clear error.
+The fragment uses `/dev/ldlidar` for this reason. Don't point the lidar at the board's port: the board can also enumerate as a `ttyUSB*` device. viam-server runs as root, which can open a port another process already holds. The lidar would reset the board link to 230400 baud, and the IMU would go stale and base commands would be garbled with no clear error.
 
-Check the vendor and product IDs with `lsusb` first: other CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
+Check the vendor and product IDs with `lsusb` first: other CH340 or CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
 
 ## Navigation (M1)
 

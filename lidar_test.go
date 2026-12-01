@@ -15,7 +15,7 @@ import (
 	"go.viam.com/rdk/pointcloud"
 )
 
-func newTestLidar(t *testing.T) (*ld19, *fakePort) {
+func newTestLidar(t *testing.T) (*serialLidar, *fakePort) {
 	t.Helper()
 	port := newFakePort()
 	old := openLidar

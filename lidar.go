@@ -36,7 +36,7 @@ type lidarConfig struct {
 
 func (c lidarConfig) path() string {
 	if c.SerialPath == "" {
-		return "/dev/ttyUSB0" // LD19's CP2102 adapter; prefer a udev symlink (README)
+		return "/dev/ttyUSB0" // the lidar's USB adapter; prefer a udev symlink (README)
 	}
 	return c.SerialPath
 }
@@ -79,7 +79,7 @@ func (a *ldAssembler) add(pk ldPacket) []r3.Vector {
 	return done
 }
 
-// ldToXY converts an LD19 return to the lidar frame: the LD19 measures clockwise; the frame is
+// ldToXY converts a return to the lidar frame: the LD19 and YDLIDAR measure clockwise; the frame is
 // CCW with +X on the 0° mark, +Z up, in millimetres (rdk point clouds are mm; ToPCD writes m).
 func ldToXY(p ldPoint) r3.Vector {
 	th := -p.angle * math.Pi / 180
@@ -87,7 +87,7 @@ func ldToXY(p ldPoint) r3.Vector {
 	return r3.Vector{X: d * math.Cos(th), Y: d * math.Sin(th)}
 }
 
-type ld19 struct {
+type serialLidar struct {
 	resource.Named
 	port      io.ReadWriteCloser
 	done      chan struct{}
@@ -96,22 +96,22 @@ type ld19 struct {
 	closeOnce sync.Once
 }
 
-var _ camera.Camera = (*ld19)(nil)
+var _ camera.Camera = (*serialLidar)(nil)
 
-func newLidar(name resource.Name, cfg lidarConfig) (*ld19, error) {
+func newLidar(name resource.Name, cfg lidarConfig) (*serialLidar, error) {
 	path := cfg.path()
 	port, err := openLidar(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	l := &ld19{Named: name.AsNamed(), port: port, done: make(chan struct{})}
+	l := &serialLidar{Named: name.AsNamed(), port: port, done: make(chan struct{})}
 	go l.readLoop(path)
 	return l, nil
 }
 
-func (l *ld19) readLoop(path string) {
+func (l *serialLidar) readLoop(path string) {
 	defer close(l.done)
-	var dec ldDecoder
+	dec := newAutoDecoder()
 	var asm ldAssembler
 	buf := make([]byte, 512)
 	for {
@@ -130,13 +130,13 @@ func (l *ld19) readLoop(path string) {
 }
 
 // latest returns the newest revolution, or the read error, a no-data error, or a stale error.
-func (l *ld19) latest() (*revolution, error) {
+func (l *serialLidar) latest() (*revolution, error) {
 	if p := l.readErr.Load(); p != nil {
 		return nil, *p
 	}
 	r := l.rev.Load()
 	if r == nil {
-		return nil, errors.New("no lidar revolution received yet")
+		return nil, errors.New("no lidar revolution received yet (expects an LD19 or YDLIDAR T-mini at 230400 baud)")
 	}
 	if age := time.Since(r.at); age > lidarStaleAfter {
 		return nil, fmt.Errorf("lidar data is stale (%s old)", age.Round(time.Millisecond))
@@ -144,7 +144,7 @@ func (l *ld19) latest() (*revolution, error) {
 	return r, nil
 }
 
-func (l *ld19) NextPointCloud(context.Context, map[string]interface{}) (pointcloud.PointCloud, error) {
+func (l *serialLidar) NextPointCloud(context.Context, map[string]interface{}) (pointcloud.PointCloud, error) {
 	r, err := l.latest()
 	if err != nil {
 		return nil, err
@@ -158,19 +158,19 @@ func (l *ld19) NextPointCloud(context.Context, map[string]interface{}) (pointclo
 	return pc, nil
 }
 
-func (l *ld19) Images(context.Context, []string, map[string]interface{}) ([]camera.NamedImage, resource.ResponseMetadata, error) {
+func (l *serialLidar) Images(context.Context, []string, map[string]interface{}) ([]camera.NamedImage, resource.ResponseMetadata, error) {
 	return nil, resource.ResponseMetadata{}, errors.New("lidar has no image; use GetPointCloud")
 }
 
-func (l *ld19) Properties(context.Context) (camera.Properties, error) {
+func (l *serialLidar) Properties(context.Context) (camera.Properties, error) {
 	return camera.Properties{SupportsPCD: true}, nil
 }
 
-func (l *ld19) Geometries(context.Context, map[string]interface{}) ([]spatialmath.Geometry, error) {
+func (l *serialLidar) Geometries(context.Context, map[string]interface{}) ([]spatialmath.Geometry, error) {
 	return nil, nil
 }
 
-func (l *ld19) Close(context.Context) error {
+func (l *serialLidar) Close(context.Context) error {
 	var err error
 	l.closeOnce.Do(func() {
 		err = l.port.Close()
