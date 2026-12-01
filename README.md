@@ -79,3 +79,5 @@ The A1 is not supported by nav-stack (no Ackermann planner).
 
 `make test` runs the unit tests. `make module.tar.gz` cross-compiles for the Pi.
 `testdata/vectors.json` comes from Hiwonder's own code; see `testdata/gen_vectors.py`.
+
+To release, publish a GitHub release whose tag is the version in plain semver (`0.1.0`, no `v`). `.github/workflows/deploy.yml` pushes `meta.json` to the registry and cloud-builds and uploads that version.

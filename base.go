@@ -24,8 +24,8 @@ var (
 )
 
 const (
-	steerServoID      = 3
-	resendEvery       = 100 * time.Millisecond
+	steerServoID = 3
+	resendEvery  = 100 * time.Millisecond
 	// Off: viam-server already stops the base ~2 s after the commanding client's session lapses,
 	// and the app's base controls send one command per keypress, which a watchdog cuts short.
 	defaultWatchdogMS = 0
