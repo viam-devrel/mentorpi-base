@@ -51,7 +51,8 @@ type BaseConfig struct {
 	AngularScale   float64 `json:"angular_scale,omitempty"`
 	MaxLinearMPS   float64 `json:"max_linear_mps,omitempty"`
 	MaxAngularRadS float64 `json:"max_angular_rads,omitempty"`
-	WatchdogMS     *int    `json:"watchdog_ms,omitempty"` // nil → 500; 0 disables
+	WatchdogMS     *int    `json:"watchdog_ms,omitempty"`   // nil → 500; 0 disables
+	MaxSteerDeg    float64 `json:"max_steer_deg,omitempty"` // ackermann; 0 → 29 (2024 A1); 2025 A1 allows up to 40
 }
 
 func (c *BaseConfig) Validate(path string) ([]string, []string, error) {
@@ -61,10 +62,13 @@ func (c *BaseConfig) Validate(path string) ([]string, []string, error) {
 	if c.WatchdogMS != nil && *c.WatchdogMS != 0 && *c.WatchdogMS < 200 {
 		return nil, nil, resource.NewConfigValidationError(path, fmt.Errorf("watchdog_ms must be 0 (off) or >= 200, got %d", *c.WatchdogMS))
 	}
+	if c.MaxSteerDeg > maxSteerLimitDeg {
+		return nil, nil, resource.NewConfigValidationError(path, fmt.Errorf("max_steer_deg must be <= %d, got %v", maxSteerLimitDeg, c.MaxSteerDeg))
+	}
 	for name, v := range map[string]float64{
 		"wheelbase_m": c.WheelbaseM, "track_m": c.TrackM, "wheel_diameter_m": c.WheelDiameterM,
 		"linear_scale": c.LinearScale, "angular_scale": c.AngularScale,
-		"max_linear_mps": c.MaxLinearMPS, "max_angular_rads": c.MaxAngularRadS,
+		"max_linear_mps": c.MaxLinearMPS, "max_angular_rads": c.MaxAngularRadS, "max_steer_deg": c.MaxSteerDeg,
 	} {
 		if v < 0 {
 			return nil, nil, resource.NewConfigValidationError(path, fmt.Errorf("%s must be >= 0 (0 = default), got %v", name, v))
@@ -117,6 +121,7 @@ func newMentorBase(name resource.Name, cfg BaseConfig, logger logging.Logger) (*
 			wheelbase:     or(cfg.WheelbaseM, g.wheelbase),
 			track:         or(cfg.TrackM, g.track),
 			wheelDiameter: or(cfg.WheelDiameterM, g.wheelDiameter),
+			maxSteer:      or(cfg.MaxSteerDeg*math.Pi/180, g.maxSteer),
 		},
 		linScale: or(cfg.LinearScale, 1),
 		angScale: or(cfg.AngularScale, 1),
@@ -227,7 +232,7 @@ func (b *mentorBase) SetPower(_ context.Context, linear, angular r3.Vector, _ ma
 		b.lastCmd, b.moving = time.Now(), false
 		return errors.Join(
 			b.conn.writeRaw(funcMotor, motorPayload([4]float64{})),
-			b.conn.write(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(steerPulse(clamp1(angular.Z)*maxSteer))))),
+			b.conn.write(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(steerPulse(clamp1(angular.Z)*b.geo.maxSteer))))),
 		)
 	}
 	if err := b.check(vx, vy, w); err != nil {
@@ -370,7 +375,7 @@ func (b *mentorBase) watchdog(timeout time.Duration) {
 func (b *mentorBase) Properties(context.Context, map[string]interface{}) (base.Properties, error) {
 	p := base.Properties{WidthMeters: b.geo.track, WheelCircumferenceMeters: math.Pi * b.geo.wheelDiameter}
 	if b.drive == "ackermann" {
-		p.TurningRadiusMeters = b.geo.wheelbase / math.Tan(maxSteer)
+		p.TurningRadiusMeters = b.geo.wheelbase / math.Tan(b.geo.maxSteer)
 	}
 	return p, nil
 }

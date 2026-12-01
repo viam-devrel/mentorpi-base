@@ -40,11 +40,12 @@ func TestAckermannMatchesHiwonder(t *testing.T) {
 
 func TestAckermannClampIsSymmetric(t *testing.T) {
 	g := defaultGeometry["ackermann"]
-	if _, p := ackermannRPS(g, 0.05, 3); !near(p, 2000) { // hard left: +45° → 1500 + 2000*45/180
-		t.Errorf("hard left pulse %v, want 2000", p)
+	left, right := 1500-2000*29.0/180, 1500+2000*29.0/180 // shipping ackermann.py: 1500 − 2000·deg/180, ±29°
+	if _, p := ackermannRPS(g, 0.05, 3); !near(p, left) {
+		t.Errorf("hard left pulse %v, want %v", p, left)
 	}
-	if _, p := ackermannRPS(g, 0.05, -3); !near(p, 1000) { // hard right: −45°
-		t.Errorf("hard right pulse %v, want 1000", p)
+	if _, p := ackermannRPS(g, 0.05, -3); !near(p, right) {
+		t.Errorf("hard right pulse %v, want %v", p, right)
 	}
 }
 

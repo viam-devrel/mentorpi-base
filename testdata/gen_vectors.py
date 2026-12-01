@@ -4,8 +4,11 @@
 Usage (from repo root):
   python3 -I testdata/gen_vectors.py "$HW_M1" "$HW_A1" > testdata/vectors.json
 
-HW_M1 / HW_A1 are checkouts of github.com/Hiwonder/MentorPi-ROS on branches
-MentorPi-M1 and MentorPi-A1. Rerun only when Hiwonder's code changes.
+HW_M1 is a checkout of github.com/Hiwonder/MentorPi-ROS, branch MentorPi-M1.
+HW_A1 is the `src` directory of the A1 kit's "Source Code.zip" from Hiwonder's
+customer download (personal-use licence: never commit it). The GitHub
+MentorPi-A1 branch is stale: it clamps at 45 deg and has the steering sign
+reversed relative to what ships on the robot. Rerun only when Hiwonder's code changes.
 """
 import json
 import math
@@ -81,9 +84,9 @@ for vx, vy, w in [(0.2, 0, 0), (0, 0.2, 0), (0, 0, 0.5), (0.1, -0.05, 0.3), (-0.
     out["mecanum"].append({"vx": vx, "vy": vy, "w": w, "rps": rps})
 
 ac = ackermann.AckermannChassis()  # defaults 0.145 / 0.133 / 0.067
-for vx, w in [(0.2, 0), (0.2, 0.5), (0.1, -0.5), (-0.15, 0.3), (0.2, 1.0), (0.05, -0.2)]:
-    if abs(math.atan(0.145 * w / vx)) > math.radians(45):
-        continue  # Hiwonder's clamp is one-sided (always +45); we diverge on purpose
+for vx, w in [(0.2, 0), (0.2, 0.5), (0.2, -0.5), (0.1, 0.3), (-0.15, 0.3), (-0.1, -0.2), (0.2, 1.0)]:
+    if abs(math.atan(0.145 * w / vx)) > math.radians(29):
+        continue  # Hiwonder's clamp is one-sided (always +29); we diverge on purpose
     servo, motors = ac.set_velocity(vx, w)
     out["ackermann"].append({"vx": vx, "w": w, "servo": servo, "rps": [m.rps for m in motors.data]})
 

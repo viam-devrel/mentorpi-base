@@ -35,13 +35,15 @@ func TestValidate(t *testing.T) {
 		{Drive: "tank"},
 		{Drive: "mecanum", WatchdogMS: intp(100)},
 		{Drive: "mecanum", LinearScale: -1},
+		{Drive: "ackermann", MaxSteerDeg: 41}, // 2025 A1 hardware limit is 40°
+		{Drive: "ackermann", MaxSteerDeg: -1},
 	}
 	for _, c := range bad {
 		if _, _, err := c.Validate("p"); err == nil {
 			t.Errorf("%+v: want error", c)
 		}
 	}
-	for _, c := range []BaseConfig{{Drive: "mecanum"}, {Drive: "ackermann", WatchdogMS: intp(0)}, {Drive: "mecanum", WatchdogMS: intp(200)}} {
+	for _, c := range []BaseConfig{{Drive: "mecanum"}, {Drive: "ackermann", WatchdogMS: intp(0)}, {Drive: "mecanum", WatchdogMS: intp(200)}, {Drive: "ackermann", MaxSteerDeg: 40}} {
 		if _, _, err := c.Validate("p"); err != nil {
 			t.Errorf("%+v: %v", c, err)
 		}
@@ -131,8 +133,8 @@ func TestAckermannSetPowerSteerOnly(t *testing.T) {
 	if err := b.SetPower(context.Background(), r3.Vector{}, r3.Vector{Z: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s := lastServo(t, port); s != 2000 {
-		t.Errorf("servo %d, want 2000 (full left)", s)
+	if s := lastServo(t, port); s != 1178 {
+		t.Errorf("servo %d, want 1178 (full left: 1500 − 2000·29/180)", s)
 	}
 	if port.lastMotor(t) != ([4]float32{}) {
 		t.Error("steer-only drove the motors")
@@ -187,10 +189,24 @@ func TestWatchdogStops(t *testing.T) {
 	}
 }
 
+func TestAckermannMaxSteer2025(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "ackermann", MaxSteerDeg: 40})
+	if err := b.SetPower(context.Background(), r3.Vector{}, r3.Vector{Z: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := lastServo(t, port); s != 1056 { // 1500 − 2000·40/180
+		t.Errorf("servo %d, want 1056", s)
+	}
+	p, _ := b.Properties(context.Background(), nil)
+	if !near(p.TurningRadiusMeters, 0.145/math.Tan(40*math.Pi/180)) {
+		t.Errorf("turning radius %v", p.TurningRadiusMeters)
+	}
+}
+
 func TestProperties(t *testing.T) {
 	b, _ := newTestBase(t, BaseConfig{Drive: "ackermann"})
 	p, _ := b.Properties(context.Background(), nil)
-	if !near(p.TurningRadiusMeters, 0.145) || !near(p.WidthMeters, 0.133) {
+	if !near(p.TurningRadiusMeters, 0.145/math.Tan(29*math.Pi/180)) || !near(p.WidthMeters, 0.133) {
 		t.Errorf("%+v", p)
 	}
 }
