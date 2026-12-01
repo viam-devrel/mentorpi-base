@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"math"
 	"testing"
 	"time"
@@ -97,4 +98,79 @@ func TestFailedWriteRecordsNoCommand(t *testing.T) {
 	if !b.conn.command().isZero() {
 		t.Error("failed write recorded a command")
 	}
+}
+
+func feedYaw(y *yawIntegrator, gzDeg float64, cmd bodyVel, t0 time.Time, n int, every time.Duration) yawState {
+	var s yawState
+	for i := 0; i < n; i++ {
+		s = y.step(gzDeg, cmd, t0.Add(time.Duration(i)*every))
+	}
+	return s
+}
+
+func TestYawStillLearnsBiasAndHolds(t *testing.T) {
+	var y yawIntegrator
+	t0 := time.Unix(1000, 0)
+	still := bodyVel{zeroSince: t0.Add(-2 * time.Second)}
+	s := feedYaw(&y, 0.5, still, t0, 500, 10*time.Millisecond)
+	want := 0.5 * math.Pi / 180
+	if !within(s.bias, want, 0.02*want) {
+		t.Errorf("bias %v, want ≈ %v", s.bias, want)
+	}
+	if s.yaw != 0 || s.rate != 0 {
+		t.Errorf("parked: yaw %v rate %v, want 0 0", s.yaw, s.rate)
+	}
+}
+
+func TestYawIntegratesWhileMoving(t *testing.T) {
+	var y yawIntegrator
+	y.s.bias = 0.5 * math.Pi / 180
+	s := feedYaw(&y, 10.5, bodyVel{vx: 0.1}, time.Unix(1000, 0), 101, 10*time.Millisecond) // 100 intervals = 1 s
+	want := 10 * math.Pi / 180
+	if !within(s.yaw, want, 1e-9) || !within(s.rate, want, 1e-9) {
+		t.Errorf("yaw %v rate %v, want %v", s.yaw, s.rate, want)
+	}
+}
+
+func TestYawIntegratesUntilStillForOneSecond(t *testing.T) {
+	var y yawIntegrator
+	t0 := time.Unix(1000, 0)
+	s := feedYaw(&y, 10, bodyVel{zeroSince: t0}, t0, 51, 10*time.Millisecond) // 0.5 s after stopping
+	if s.yaw <= 0 {
+		t.Errorf("yaw %v: must keep integrating for stillAfter after a stop", s.yaw)
+	}
+}
+
+func TestYawSkipsGaps(t *testing.T) {
+	var y yawIntegrator
+	t0 := time.Unix(1000, 0)
+	mv := bodyVel{w: 1}
+	y.step(10, mv, t0)
+	if s := y.step(10, mv, t0.Add(200*time.Millisecond)); s.yaw != 0 {
+		t.Fatalf("integrated across a 200 ms gap: %v", s.yaw)
+	}
+	s := y.step(10, mv, t0.Add(210*time.Millisecond))
+	if want := 10 * math.Pi / 180 * 0.01; !within(s.yaw, want, 1e-12) {
+		t.Errorf("yaw %v, want %v", s.yaw, want)
+	}
+}
+
+func TestYawWraps(t *testing.T) {
+	var y yawIntegrator
+	y.s.yaw = math.Pi - 0.01
+	t0 := time.Unix(1000, 0)
+	mv := bodyVel{w: 1}
+	y.step(0, mv, t0)
+	s := y.step(180, mv, t0.Add(10*time.Millisecond)) // +π/100
+	if want := -math.Pi + (math.Pi/100 - 0.01); !within(s.yaw, want, 1e-12) {
+		t.Errorf("yaw %v, want %v", s.yaw, want)
+	}
+}
+
+// imuFrame builds an IMU frame: az = 1 g, gz = gzDeg deg/s, everything else 0.
+func imuFrame(gzDeg float32) []byte {
+	data := make([]byte, 24)
+	binary.LittleEndian.PutUint32(data[8:], math.Float32bits(1))
+	binary.LittleEndian.PutUint32(data[20:], math.Float32bits(gzDeg))
+	return encode(funcIMU, data)
 }

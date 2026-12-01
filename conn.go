@@ -57,6 +57,8 @@ type conn struct {
 	imu     atomic.Pointer[sample[[6]float32]] // ax, ay, az (g), gx, gy, gz (deg/s)
 	battery atomic.Pointer[sample[uint16]]     // raw SYS 04 value (assumed mV)
 	readErr atomic.Pointer[error]
+	yawInt  yawIntegrator            // read loop only
+	yaw     atomic.Pointer[yawState] // published after every IMU frame
 }
 
 var (
@@ -182,6 +184,8 @@ func (c *conn) handle(f frame) {
 			s.v[i] = math.Float32frombits(binary.LittleEndian.Uint32(f.data[i*4:]))
 		}
 		c.imu.Store(&s)
+		y := c.yawInt.step(float64(s.v[5]), c.command(), now)
+		c.yaw.Store(&y)
 	case f.fn == funcSys && len(f.data) == 3 && f.data[0] == 0x04:
 		c.battery.Store(&sample[uint16]{v: binary.LittleEndian.Uint16(f.data[1:]), at: now})
 	}
