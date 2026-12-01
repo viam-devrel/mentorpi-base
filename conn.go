@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,6 +55,10 @@ var (
 // acquire returns the shared conn for path, opening it on first use. registryMu is held for the
 // whole open, so concurrent constructors wait and then share one conn; the port never opens twice.
 func acquire(path string) (*conn, error) {
+	// Key on the real device so /dev/rrc and the /dev/ttyACM0 it points at share one conn.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	registryMu.Lock()
 	defer registryMu.Unlock()
 	if c, ok := registry[path]; ok {

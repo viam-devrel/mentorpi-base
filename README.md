@@ -29,6 +29,13 @@ A1 cannot spin in place: `Spin`, and `SetVelocity` with zero linear and nonzero 
 
 Optional `serial_path`. All three models share one serial connection.
 
+## Setup notes
+
+- `/dev/rrc` is a udev symlink from Hiwonder's image. On a stock OS the board (CH9102, USB id `1a86:55d4`) shows up as `/dev/ttyACM0` or `/dev/ttyUSB0`: set `serial_path`, or add a rule such as `SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", SYMLINK+="rrc"` in `/etc/udev/rules.d/99-rrc.rules`.
+- On Ubuntu, `brltty` can grab CH34x/CH910x serial chips and make the device disappear; `sudo apt remove brltty` if so.
+- If keyboard driving from the control tab stops after ~0.5 s per keypress, the control tab isn't resending commands; set `"watchdog_ms": 0`.
+- Mecanum strafe direction and Ackermann steering direction/centre are fixed in code (`base.go`, `kinematics.go`); if the bench shows one reversed, it's a one-character sign change.
+
 ## Develop
 
 `make test` runs the unit tests. `make module.tar.gz` cross-compiles for the Pi.

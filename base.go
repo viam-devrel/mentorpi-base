@@ -67,7 +67,7 @@ func (c *BaseConfig) Validate(path string) ([]string, []string, error) {
 		"max_linear_mps": c.MaxLinearMPS, "max_angular_rads": c.MaxAngularRadS,
 	} {
 		if v < 0 {
-			return nil, nil, resource.NewConfigValidationError(path, fmt.Errorf("%s must be positive, got %v", name, v))
+			return nil, nil, resource.NewConfigValidationError(path, fmt.Errorf("%s must be >= 0 (0 = default), got %v", name, v))
 		}
 	}
 	return nil, nil, nil
