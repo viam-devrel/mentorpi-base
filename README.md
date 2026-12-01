@@ -4,11 +4,27 @@ Viam module for the Hiwonder MentorPi (M1 mecanum, A1 Ackermann). Talks directly
 
 ## Models
 
-### devrel:mentorpi:base
+| Model | API | Robot | Description |
+|---|---|---|---|
+| [`devrel:mentorpi:base`](#model-devrelmentorpibase) | `rdk:component:base` | M1, A1 | Mecanum (M1) or Ackermann (A1) drive |
+| [`devrel:mentorpi:imu`](#model-devrelmentorpiimu) | `rdk:component:movement_sensor` | M1, A1 | The board's IMU: acceleration and angular velocity |
+| [`devrel:mentorpi:battery`](#model-devrelmentorpibattery) | `rdk:component:power_sensor` | M1, A1 | Battery voltage |
+| [`devrel:mentorpi:odometry`](#model-devrelmentorpiodometry) | `rdk:component:movement_sensor` | M1, A1 | Dead-reckoning velocity and gyro heading, for nav-stack |
+| [`devrel:mentorpi:lidar`](#model-devrelmentorpilidar) | `rdk:component:camera` | M1 | LD19 or YDLIDAR T-mini 2D lidar point clouds |
+| [`devrel:mentorpi:depth_camera`](#model-devrelmentorpidepth_camera) | `rdk:component:camera` | M1 | Angstrong HP60C RGB-D camera: colour, depth, point cloud |
+| [`devrel:mentorpi:servo`](#model-devrelmentorpiservo) | `rdk:component:servo` | A1 | A PWM servo, such as the camera pan and tilt |
+
+The base, IMU, battery, odometry and servo models share one serial connection to the board. The lidar and depth camera have their own USB devices.
+
+## Model devrel:mentorpi:base
+
+### Configuration
 
 ```json
 { "drive": "mecanum" }
 ```
+
+### Attributes
 
 | Attribute | Default | Notes |
 |---|---|---|
@@ -20,23 +36,50 @@ Viam module for the Hiwonder MentorPi (M1 mecanum, A1 Ackermann). Talks directly
 | `watchdog_ms` | 0 (off) | stop if no command arrives for this long; 0 or ≥ 200. viam-server already stops the base when the commanding client disconnects |
 | `max_steer_deg` | 29 | A1 only. 29 for 2024 hardware; up to 40 for the 2025 A1 |
 
-A1 cannot spin in place: `Spin`, and `SetVelocity` with zero linear and nonzero angular, return an error. `SetPower` with only angular steers the front wheels without driving. Steering is limited to `max_steer_deg` (default 29°, ±322 µs around 1500, as in Hiwonder's 2024 code; the 2025 A1 supports 40°).
+### Behaviour
 
-### devrel:mentorpi:imu, devrel:mentorpi:battery
+The A1 can't spin in place: `Spin`, and `SetVelocity` with zero linear and nonzero angular, return an error. `SetPower` with only angular steers the front wheels without driving. Steering is limited to `max_steer_deg` (default 29°, as in Hiwonder's 2024 code; the 2025 A1 supports 40°). An Ackermann base holds PWM channel 3 for steering, so no servo component can use it.
 
-```json
-{}
-```
+## Model devrel:mentorpi:imu
 
-Optional `serial_path`. The base, imu, battery and odometry models share one serial connection.
-
-### devrel:mentorpi:odometry
+### Configuration
 
 ```json
 {}
 ```
 
 Optional `serial_path`; shares the board connection.
+
+### Behaviour
+
+`LinearAcceleration` (m/s²) and `AngularVelocity` (°/s) straight from the IMU chip, in the chip's own frame. The chip is mounted rotated, so give the component a `frame` with a −90° rotation about z to line it up with the robot. Calls return an error if the board hasn't sent IMU data in the last second.
+
+## Model devrel:mentorpi:battery
+
+### Configuration
+
+```json
+{}
+```
+
+Optional `serial_path`; shares the board connection.
+
+### Behaviour
+
+`Voltage` in volts, as the board reports it. Current and power aren't measured. Calls return an error if the board hasn't reported in the last second.
+
+## Model devrel:mentorpi:odometry
+
+### Configuration
+
+```json
+{}
+```
+
+Optional `serial_path`; shares the board connection.
+
+### Behaviour
+
 - **LinearVelocity:** the base's last requested velocity.
 - **AngularVelocity:** the gyro z rate with its learned bias removed.
 - **Orientation:** yaw integrated from the gyro at the IMU's rate.
@@ -45,13 +88,21 @@ All values are in Viam axes: +Y forward, +X right, yaw counterclockwise from whe
 
 There are no wheel encoders, so this is dead reckoning. While the base has been commanded to zero for 1 s, yaw is held and the gyro bias is re-learned, so a robot pushed by hand doesn't register. Built for [nav-stack](https://github.com/viam-labs/nav-stack): use it as both `movement_sensor` and `heading_sensor`.
 
-### devrel:mentorpi:lidar
+## Model devrel:mentorpi:lidar
+
+### Configuration
 
 ```json
 { "serial_path": "/dev/ttyUSB0" }
 ```
 
-`serial_path` is optional and defaults to `/dev/ttyUSB0`. Works with the LDROBOT LD19 and the YDLIDAR T-mini Plus/Pro, both at 230400 baud. The protocol is detected from the first valid packet. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the lidar's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`).
+`serial_path` is optional and defaults to `/dev/ttyUSB0`.
+
+### Behaviour
+
+Works with the LDROBOT LD19 and the YDLIDAR T-mini Plus/Pro, both at 230400 baud. The protocol is detected from the first valid packet. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the lidar's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`).
+
+### Device path
 
 The MentorPi M1's T-mini sits behind a CH340 adapter (`1a86:7523`), and an LD19 uses a CP2102 (`10c4:ea60`). Both show up as `ttyUSB*`. If another USB serial device could take `ttyUSB0`, pin the lidar with a udev symlink and set `serial_path` to it:
 
@@ -63,15 +114,25 @@ Don't point the lidar at the board's port. viam-server runs as root, which can o
 
 Check the vendor and product IDs with `lsusb` first: other CH340 or CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
 
-### devrel:mentorpi:depth_camera
+## Model devrel:mentorpi:depth_camera
+
+### Configuration
 
 ```json
 {}
 ```
 
-The M1's Angstrong HP60C RGB-D camera (USB `3482:6723`). Optional `video_path` (`/dev/videoN`); by default the module finds the camera by its USB id. Disable any webcam component using the same device first.
+### Attributes
 
-The camera's images arrive flipped top to bottom, so every output is flipped back.
+| Attribute | Default | Notes |
+|---|---|---|
+| `video_path` | found by USB id | `/dev/videoN`. By default the module finds the HP60C (USB `3482:6723`) itself |
+
+Disable any webcam component using the same device first; the camera can only be opened once.
+
+### Behaviour
+
+The M1's Angstrong HP60C RGB-D camera. The camera's images arrive flipped top to bottom, so every output is flipped back.
 
 - `color`: the camera's 640x480 JPEG, flipped and re-encoded.
 - `depth`: 640x480 depth in mm, aligned to the colour image.
@@ -80,13 +141,15 @@ The camera's images arrive flipped top to bottom, so every output is flipped bac
 
 No vendor SDK is used. The frame format comes from the clean-room [jcfurey/hp60c_driver](https://github.com/jcfurey/hp60c_driver) (`docs/FRAME_FORMAT.md`, Apache-2.0). Depth isn't filtered (about ±20 mm frame-to-frame noise), and camera controls such as exposure aren't exposed yet.
 
-### devrel:mentorpi:servo
+## Model devrel:mentorpi:servo
+
+### Configuration
 
 ```json
 { "channel": 1, "min_angle_deg": 45, "max_angle_deg": 135, "invert": true }
 ```
 
-A hobby servo on one of the board's four PWM channels, such as the A1's camera pan (channel 1) and tilt (channel 2).
+### Attributes
 
 | Attribute | Default | Notes |
 |---|---|---|
@@ -94,6 +157,10 @@ A hobby servo on one of the board's four PWM channels, such as the A1's camera p
 | `min_angle_deg`, `max_angle_deg` | 0, 180 | `Move` outside this range returns an error |
 | `invert` | false | sends 180° − angle |
 | `serial_path` | `/dev/ttyACM0` | shares the board connection |
+
+### Behaviour
+
+A hobby servo on one of the board's four PWM channels. On the A1, the camera pan is channel 1 and tilt is channel 2. With the configuration above on the A1 (and tilt as `{ "channel": 2, "min_angle_deg": 63, "max_angle_deg": 117, "invert": true }`), a larger pan angle turns the camera right and a larger tilt angle tilts it up.
 
 `Move` maps 0–180° to 500–2500 µs and blocks for the board's 100 ms sweep. `Position` is the last commanded angle (the servos have no feedback). A newly configured servo doesn't move until told to. Each channel can belong to one component only: an Ackermann base holds channel 3 for steering, and a second claim fails with an error naming the holder.
 
