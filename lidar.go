@@ -70,7 +70,7 @@ type ldAssembler struct {
 func (a *ldAssembler) add(pk ldPacket) []r3.Vector {
 	var done []r3.Vector
 	if a.started && pk.start < a.prevStart && len(a.cur) > 0 {
-		done, a.cur = a.cur, nil
+		done, a.cur = a.cur, make([]r3.Vector, 0, len(a.cur))
 	}
 	a.started, a.prevStart = true, pk.start
 	for _, p := range pk.points {

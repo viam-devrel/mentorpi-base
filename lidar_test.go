@@ -51,16 +51,26 @@ func TestLidarPublishesRevolutionOnWrap(t *testing.T) {
 
 func TestLidarClockwiseBecomesCCWInMillimetres(t *testing.T) {
 	l, port := newTestLidar(t)
-	port.send(t, ldTestPacket(9000, 9000, allDist(1000))) // 12 returns at LD19 90° (clockwise)
-	port.send(t, ldTestPacket(0, 0, allDist(1000)))       // wrap closes it
+	port.send(t, ldTestPacket(9000, 9000, allDist(1000)))   // 12 returns at LD19 90° (clockwise)
+	port.send(t, ldTestPacket(18000, 18000, allDist(1000))) // 180° -> (-1000, 0)
+	port.send(t, ldTestPacket(0, 0, allDist(1000)))         // wrap closes it
 	var pc pointcloud.PointCloud
 	eventually(t, func() bool { var err error; pc, err = l.NextPointCloud(context.Background(), nil); return err == nil })
+	var got90, got180 bool
 	pc.Iterate(0, 0, func(p r3.Vector, _ pointcloud.Data) bool {
-		if !within(p.X, 0, 1e-6) || !within(p.Y, -1000, 1e-6) || p.Z != 0 {
-			t.Errorf("point %v, want (0, -1000, 0) mm", p)
+		switch {
+		case within(p.X, 0, 1e-6) && within(p.Y, -1000, 1e-6) && p.Z == 0:
+			got90 = true
+		case within(p.X, -1000, 1e-6) && within(p.Y, 0, 1e-6) && p.Z == 0:
+			got180 = true
+		default:
+			t.Errorf("point %v, want (0, -1000, 0) or (-1000, 0, 0) mm", p)
 		}
 		return true
 	})
+	if !got90 || !got180 {
+		t.Errorf("missing points: 90°=%v 180°=%v", got90, got180)
+	}
 	var buf bytes.Buffer
 	if err := pointcloud.ToPCD(pc, &buf, pointcloud.PCDAscii); err != nil {
 		t.Fatal(err)
@@ -115,7 +125,24 @@ func TestLidarCloseStopsReader(t *testing.T) {
 	if !port.closed.Load() {
 		t.Error("port not closed")
 	}
+	select {
+	case <-l.done:
+	default:
+		t.Error("reader still running")
+	}
 	l.Close(context.Background()) // second Close is a no-op
+}
+
+func TestLidarAssemblerEqualStartDoesNotClose(t *testing.T) {
+	var asm ldAssembler
+	var dec ldDecoder
+	for i := 0; i < 2; i++ {
+		for _, pk := range dec.feed(ldTestPacket(1000, 2100, allDist(500))) {
+			if rev := asm.add(pk); rev != nil {
+				t.Errorf("packet %d closed a revolution", i)
+			}
+		}
+	}
 }
 
 // TestLidarGoldenCapture replays raw bytes recorded from a real LD19 (spec 2 bench item 3).
