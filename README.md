@@ -63,6 +63,23 @@ Don't point the lidar at the board's port. viam-server runs as root, which can o
 
 Check the vendor and product IDs with `lsusb` first: other CH340 or CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
 
+### devrel:mentorpi:depth_camera
+
+```json
+{}
+```
+
+The M1's Angstrong HP60C RGB-D camera (USB `3482:6723`). Optional `video_path` (`/dev/videoN`); by default the module finds the camera by its USB id. Disable any webcam component using the same device first.
+
+The camera's images arrive flipped top to bottom, so every output is flipped back.
+
+- `color`: the camera's 640x480 JPEG, flipped and re-encoded.
+- `depth`: 640x480 depth in mm, aligned to the colour image.
+- `GetPointCloud`: one coloured point per depth sample, in mm in the colour camera's optical frame (x right, y down, z forward). Place it on the robot with the component's `frame` config.
+- `GetProperties`: the colour camera's intrinsics, read from the camera's own per-unit calibration.
+
+No vendor SDK is used. The frame format comes from the clean-room [jcfurey/hp60c_driver](https://github.com/jcfurey/hp60c_driver) (`docs/FRAME_FORMAT.md`, Apache-2.0). Depth isn't filtered (about ±20 mm frame-to-frame noise), and camera controls such as exposure aren't exposed yet.
+
 ### devrel:mentorpi:servo
 
 ```json

@@ -18,6 +18,7 @@ var models = []resource.APIModel{
 	{API: movementsensor.API, Model: OdometryModel},
 	{API: camera.API, Model: LidarModel},
 	{API: servo.API, Model: ServoModel},
+	{API: camera.API, Model: DepthCameraModel},
 }
 
 func main() { module.ModularMain(models...) }
