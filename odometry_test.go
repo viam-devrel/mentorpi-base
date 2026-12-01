@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"math"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/golang/geo/r3"
+	"go.viam.com/rdk/components/movementsensor"
 )
 
 func within(a, b, tol float64) bool { return math.Abs(a-b) <= tol }
@@ -193,4 +196,121 @@ func imuFrame(gzDeg float32) []byte {
 	binary.LittleEndian.PutUint32(data[8:], math.Float32bits(1))
 	binary.LittleEndian.PutUint32(data[20:], math.Float32bits(gzDeg))
 	return encode(funcIMU, data)
+}
+
+func newTestOdometry(t *testing.T, cfg BaseConfig) (*mentorBase, *mentorOdometry, *fakePort) {
+	t.Helper()
+	b, port := newTestBase(t, cfg)
+	o, err := newOdometry(movementsensor.Named("odom"), serialConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { o.Close(context.Background()) })
+	return b, o, port
+}
+
+func TestOdometryEndToEnd(t *testing.T) {
+	b, o, port := newTestOdometry(t, BaseConfig{Drive: "mecanum"})
+	ctx := context.Background()
+	if _, err := o.LinearVelocity(ctx, nil); err == nil {
+		t.Fatal("want no-data error before the first IMU frame")
+	}
+	if err := b.SetVelocity(ctx, r3.Vector{X: 100, Y: 200}, r3.Vector{Z: 30}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		port.send(t, imuFrame(20))
+		time.Sleep(10 * time.Millisecond)
+	}
+	eventually(t, func() bool { a, err := o.AngularVelocity(ctx, nil); return err == nil && a.Z > 19 })
+
+	v, err := o.LinearVelocity(ctx, nil)
+	if err != nil || !near(v.X, 0.1) || !near(v.Y, 0.2) || v.Z != 0 { // Viam axes: X right, Y forward
+		t.Errorf("LinearVelocity %v %v", v, err)
+	}
+	ori, err := o.Orientation(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yawDeg := ori.OrientationVectorDegrees().Theta
+	if yawDeg <= 0 {
+		t.Errorf("yaw %v, want > 0 after a CCW gyro rate", yawDeg)
+	}
+	r, err := o.Readings(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := r["odom_yaw_deg"].(float64); !ok || !within(got, yawDeg, 1e-6) {
+		t.Errorf("odom_yaw_deg %v, want %v", r["odom_yaw_deg"], yawDeg)
+	}
+	if r["linear_velocity"] == nil || r["angular_velocity"] == nil || r["orientation"] == nil {
+		t.Errorf("readings missing API values: %v", r)
+	}
+
+	if err := b.Stop(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := o.LinearVelocity(ctx, nil); v != (r3.Vector{}) {
+		t.Errorf("after Stop LinearVelocity %v", v)
+	}
+}
+
+func TestOdometryWithoutBaseReadsZeroCommand(t *testing.T) {
+	stats := useFakePorts(t)
+	o, err := newOdometry(movementsensor.Named("odom"), serialConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close(context.Background())
+	_, port := stats()
+	port.send(t, imuFrame(0))
+	eventually(t, func() bool { _, err := o.LinearVelocity(context.Background(), nil); return err == nil })
+	if v, _ := o.LinearVelocity(context.Background(), nil); v != (r3.Vector{}) {
+		t.Errorf("no base: LinearVelocity %v, want zero", v)
+	}
+}
+
+func TestOdometryStale(t *testing.T) {
+	old := staleAfter
+	staleAfter = 30 * time.Millisecond
+	defer func() { staleAfter = old }()
+	_, o, port := newTestOdometry(t, BaseConfig{Drive: "mecanum"})
+	ctx := context.Background()
+	port.send(t, imuFrame(0))
+	eventually(t, func() bool { _, err := o.Orientation(ctx, nil); return err == nil })
+	time.Sleep(60 * time.Millisecond)
+	for name, err := range map[string]error{
+		"LinearVelocity":  func() error { _, err := o.LinearVelocity(ctx, nil); return err }(),
+		"AngularVelocity": func() error { _, err := o.AngularVelocity(ctx, nil); return err }(),
+		"Orientation":     func() error { _, err := o.Orientation(ctx, nil); return err }(),
+		"Readings":        func() error { _, err := o.Readings(ctx, nil); return err }(),
+	} {
+		if err == nil {
+			t.Errorf("%s: want stale error", name)
+		}
+	}
+}
+
+func TestOdometryPropertiesAndUnimplemented(t *testing.T) {
+	_, o, _ := newTestOdometry(t, BaseConfig{Drive: "mecanum"})
+	ctx := context.Background()
+	p, err := o.Properties(ctx, nil)
+	want := &movementsensor.Properties{LinearVelocitySupported: true, AngularVelocitySupported: true, OrientationSupported: true}
+	if err != nil || !reflect.DeepEqual(p, want) {
+		t.Errorf("Properties %+v %v", p, err)
+	}
+	_, _, errPos := o.Position(ctx, nil)
+	_, errHead := o.CompassHeading(ctx, nil)
+	_, errAcc := o.LinearAcceleration(ctx, nil)
+	_, errAccy := o.Accuracy(ctx, nil)
+	for _, c := range []struct{ got, want error }{
+		{errPos, movementsensor.ErrMethodUnimplementedPosition},
+		{errHead, movementsensor.ErrMethodUnimplementedCompassHeading},
+		{errAcc, movementsensor.ErrMethodUnimplementedLinearAcceleration},
+		{errAccy, movementsensor.ErrMethodUnimplementedAccuracy},
+	} {
+		if !errors.Is(c.got, c.want) {
+			t.Errorf("%v, want %v", c.got, c.want)
+		}
+	}
 }
