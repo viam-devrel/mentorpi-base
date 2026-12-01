@@ -75,12 +75,18 @@ func acquire(path string) (*conn, error) {
 func (c *conn) release() error {
 	registryMu.Lock()
 	defer registryMu.Unlock()
+	if c.refs <= 0 {
+		return nil // already fully released
+	}
 	c.refs--
 	if c.refs > 0 {
 		return nil
 	}
-	delete(registry, c.path)
-	stopErr := c.write(funcMotor, motorPayload([4]float64{}))
+	if registry[c.path] == c {
+		delete(registry, c.path)
+	}
+	// writeRaw, not write: still try to stop the motors after a read error.
+	stopErr := c.writeRaw(funcMotor, motorPayload([4]float64{}))
 	closeErr := c.port.Close()
 	<-c.done
 	return errors.Join(stopErr, closeErr)
@@ -97,6 +103,10 @@ func (c *conn) write(fn byte, data []byte) error {
 	if err := c.err(); err != nil {
 		return err
 	}
+	return c.writeRaw(fn, data)
+}
+
+func (c *conn) writeRaw(fn byte, data []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	_, err := c.port.Write(encode(fn, data))

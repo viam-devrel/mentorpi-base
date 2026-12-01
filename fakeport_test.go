@@ -130,7 +130,12 @@ func useFakePorts(t *testing.T) func() (int, *fakePort) {
 		return last, nil
 	}
 	settleDelay = 0
-	t.Cleanup(func() { openPort, settleDelay = oldOpen, oldDelay })
+	t.Cleanup(func() {
+		openPort, settleDelay = oldOpen, oldDelay
+		registryMu.Lock()
+		registry = map[string]*conn{}
+		registryMu.Unlock()
+	})
 	return func() (int, *fakePort) {
 		mu.Lock()
 		defer mu.Unlock()

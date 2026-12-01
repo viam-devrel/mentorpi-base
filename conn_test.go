@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -95,5 +97,42 @@ func TestFreshErrors(t *testing.T) {
 	c.imu.Store(&sample[[6]float32]{})
 	if _, err := fresh(c, &c.imu, "IMU"); err == nil {
 		t.Error("want stale error")
+	}
+}
+
+func TestOverReleaseIsHarmless(t *testing.T) {
+	stats := useFakePorts(t)
+	a, _ := acquire("/dev/rrc")
+	a.release()
+	b, _ := acquire("/dev/rrc")
+	if err := a.release(); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := acquire("/dev/rrc")
+	if c != b {
+		t.Fatal("over-release evicted the live conn")
+	}
+	if opened, _ := stats(); opened != 2 {
+		t.Fatalf("opened %d, want 2", opened)
+	}
+	b.release()
+	c.release()
+}
+
+func TestReadErrorSurfaces(t *testing.T) {
+	stats := useFakePorts(t)
+	c, _ := acquire("/dev/rrc")
+	_, port := stats()
+	port.w.CloseWithError(errors.New("boom"))
+	eventually(t, func() bool { return c.err() != nil })
+	if _, err := fresh(c, &c.imu, "IMU"); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("fresh err %v, want boom", err)
+	}
+	if err := c.write(funcMotor, motorPayload([4]float64{})); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("write err %v, want boom", err)
+	}
+	c.release()
+	if got := port.lastMotor(t); got != ([4]float32{}) {
+		t.Fatalf("last motor frame %v, want zeros", got)
 	}
 }
