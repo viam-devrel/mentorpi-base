@@ -14,6 +14,11 @@ import (
 // Angles are (x>>1)/64 degrees, clockwise, bit 0 a check bit. Distance is in ¼ mm with the low
 // two bits as flags. CS is the XOR of the header and sample words. The T-mini gets no
 // second-stage angle correction (the SDK skips it for isTminiLidar).
+var (
+	ydStartScan = []byte{0xA5, 0x60}
+	ydStopScan  = []byte{0xA5, 0x65}
+)
+
 const (
 	ydHeaderLen = 10
 	ydSampleLen = 3

@@ -104,6 +104,12 @@ func newLidar(name resource.Name, cfg lidarConfig) (*serialLidar, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
+	// YDLIDAR start scan. The LD19 ignores input, and the M1's T-mini streams from power-on and
+	// ignored commands on the bench, so this only matters for a YDLIDAR that waits to be told.
+	if _, err := port.Write(ydStartScan); err != nil {
+		port.Close()
+		return nil, fmt.Errorf("start %s: %w", path, err)
+	}
 	l := &serialLidar{Named: name.AsNamed(), port: port, done: make(chan struct{})}
 	go l.readLoop(path)
 	return l, nil
@@ -173,6 +179,7 @@ func (l *serialLidar) Geometries(context.Context, map[string]interface{}) ([]spa
 func (l *serialLidar) Close(context.Context) error {
 	var err error
 	l.closeOnce.Do(func() {
+		l.port.Write(ydStopScan) // best effort: spins the motor down on a YDLIDAR that listens
 		err = l.port.Close()
 		<-l.done
 	})

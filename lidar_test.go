@@ -171,3 +171,19 @@ func TestLidarGoldenCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestLidarStartsAndStopsScan(t *testing.T) {
+	l, port := newTestLidar(t)
+	port.mu.Lock()
+	got := append([]byte(nil), port.out.Bytes()...)
+	port.mu.Unlock()
+	if !bytes.Equal(got, ydStartScan) {
+		t.Fatalf("after open wrote % x, want % x", got, ydStartScan)
+	}
+	l.Close(context.Background())
+	port.mu.Lock()
+	defer port.mu.Unlock()
+	if want := append(append([]byte(nil), ydStartScan...), ydStopScan...); !bytes.Equal(port.out.Bytes(), want) {
+		t.Fatalf("after close wrote % x, want % x", port.out.Bytes(), want)
+	}
+}
