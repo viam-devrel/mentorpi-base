@@ -53,7 +53,14 @@ func TestDecodeDropsBadCRCAndResyncs(t *testing.T) {
 
 func TestDecodeRejectsUnknownFunc(t *testing.T) {
 	// func 12 (NONE) and above reset the decoder, like Hiwonder's recv_task.
-	if got := decodeAll([]byte{0xAA, 0x55, 0x0C, 0x00, 0x00}); len(got) != 0 {
+	if got := decodeAll([]byte{0xAA, 0x55, 0x0C, 0x00, crc8([]byte{0x0C, 0x00})}); len(got) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestDecodeZeroLengthFrame(t *testing.T) {
+	got := decodeAll(encode(funcSys, nil))
+	if len(got) != 1 || got[0].fn != funcSys || len(got[0].data) != 0 {
 		t.Fatalf("got %+v", got)
 	}
 }
