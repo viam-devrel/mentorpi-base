@@ -17,7 +17,7 @@ Viam module for the Hiwonder MentorPi (M1 mecanum, A1 Ackermann). Talks directly
 | `wheelbase_m`, `track_m`, `wheel_diameter_m` | M1: 0.1368 / 0.1446 / 0.065; A1: 0.145 / 0.133 / 0.067 | |
 | `linear_scale`, `angular_scale` | 1.0 | commanded ÷ measured; e.g. asked 1000 mm, went 930 mm → 1.075 |
 | `max_linear_mps`, `max_angular_rads` | 0.2, 0.5 | full-scale for `SetPower` |
-| `watchdog_ms` | 500 | 0 disables; otherwise ≥ 200 |
+| `watchdog_ms` | 0 (off) | stop if no command arrives for this long; 0 or ≥ 200. viam-server already stops the base when the commanding client disconnects |
 | `max_steer_deg` | 29 | A1 only. 29 for 2024 hardware; up to 40 for the 2025 A1 |
 
 A1 cannot spin in place: `Spin`, and `SetVelocity` with zero linear and nonzero angular, return an error. `SetPower` with only angular steers the front wheels without driving. Steering is limited to `max_steer_deg` (default 29°, ±322 µs around 1500, as in Hiwonder's 2024 code; the 2025 A1 supports 40°).
@@ -73,8 +73,7 @@ The A1 is not supported by nav-stack (no Ackermann planner).
 
 - `/dev/rrc` is a udev symlink from Hiwonder's image. On a stock OS the board (CH9102, USB id `1a86:55d4`) shows up as `/dev/ttyACM0` or `/dev/ttyUSB0`: set `serial_path`, or add a rule such as `SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", SYMLINK+="rrc", MODE="0666", ENV{ID_MM_PORT_IGNORE}="1"` in `/etc/udev/rules.d/99-rrc.rules`. The last part stops ModemManager probing the board, as Hiwonder's own rule does.
 - On Ubuntu, `brltty` can grab CH34x/CH910x serial chips and make the device disappear; `sudo apt remove brltty` if so.
-- If keyboard driving from the control tab stops after ~0.5 s per keypress, the control tab isn't resending commands; set `"watchdog_ms": 0`.
-- Mecanum strafe direction and Ackermann steering centre are fixed in code (`base.go`, `kinematics.go`); if the bench shows one reversed, it's a one-character sign change.
+- The A1's rear motors turn opposite to Hiwonder's `ackermann.py` (found on the bench); `ackermannDriveSign` in `base.go` flips them. Mecanum strafe direction and Ackermann steering centre are fixed in code (`base.go`, `kinematics.go`); if the bench shows one reversed, it's a one-character sign change.
 
 ## Develop
 

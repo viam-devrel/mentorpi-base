@@ -402,3 +402,14 @@ func TestSupersededMoveLeavesNewerCommand(t *testing.T) {
 	}
 	<-done
 }
+
+// The bench A1 drove backwards with Hiwonder's signs (motor 2 +, motor 4 − for forward).
+func TestAckermannForwardMotorSigns(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "ackermann"})
+	if err := b.SetVelocity(context.Background(), r3.Vector{Y: 100}, r3.Vector{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m := port.lastMotor(t); !(m[1] < 0 && m[3] > 0 && m[0] == 0 && m[2] == 0) {
+		t.Errorf("forward motors %v, want motor 2 < 0, motor 4 > 0", m)
+	}
+}

@@ -26,7 +26,12 @@ var (
 const (
 	steerServoID      = 3
 	resendEvery       = 100 * time.Millisecond
-	defaultWatchdogMS = 500
+	// Off: viam-server already stops the base ~2 s after the commanding client's session lapses,
+	// and the app's base controls send one command per keypress, which a watchdog cuts short.
+	defaultWatchdogMS = 0
+	// The bench A1 drove backwards with Hiwonder's motor signs (ackermann.py), so its rear motors
+	// are wired the other way round. Steering is unaffected.
+	ackermannDriveSign = -1.0
 )
 
 func init() {
@@ -51,7 +56,7 @@ type BaseConfig struct {
 	AngularScale   float64 `json:"angular_scale,omitempty"`
 	MaxLinearMPS   float64 `json:"max_linear_mps,omitempty"`
 	MaxAngularRadS float64 `json:"max_angular_rads,omitempty"`
-	WatchdogMS     *int    `json:"watchdog_ms,omitempty"`   // nil → 500; 0 disables
+	WatchdogMS     *int    `json:"watchdog_ms,omitempty"`   // nil or 0 disables
 	MaxSteerDeg    float64 `json:"max_steer_deg,omitempty"` // ackermann; 0 → 29 (2024 A1); 2025 A1 allows up to 40
 }
 
@@ -162,6 +167,9 @@ func (b *mentorBase) sendLocked(vx, vy, w float64) error {
 		err = wr(funcMotor, motorPayload(mecanumRPS(b.geo, vx, vy, w)))
 	} else {
 		rps, pulse := ackermannRPS(b.geo, vx, w)
+		for i := range rps {
+			rps[i] *= ackermannDriveSign
+		}
 		err = errors.Join(
 			wr(funcMotor, motorPayload(rps)),
 			wr(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(pulse)))),
