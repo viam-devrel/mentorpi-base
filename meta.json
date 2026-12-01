@@ -1,0 +1,18 @@
+{
+  "$schema": "https://dl.viam.dev/module.schema.json",
+  "module_id": "devrel:mentorpi",
+  "visibility": "private",
+  "url": "",
+  "description": "Hiwonder MentorPi M1/A1 base, IMU and battery over the RRC Lite serial protocol",
+  "models": [
+    { "api": "rdk:component:base", "model": "devrel:mentorpi:base" },
+    { "api": "rdk:component:movement_sensor", "model": "devrel:mentorpi:imu" },
+    { "api": "rdk:component:power_sensor", "model": "devrel:mentorpi:battery" }
+  ],
+  "build": {
+    "build": "make module.tar.gz",
+    "path": "module.tar.gz",
+    "arch": ["linux/arm64"]
+  },
+  "entrypoint": "bin/mentorpi"
+}
