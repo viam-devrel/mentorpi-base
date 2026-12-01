@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -192,4 +193,195 @@ func TestProperties(t *testing.T) {
 	if !near(p.TurningRadiusMeters, 0.145) || !near(p.WidthMeters, 0.133) {
 		t.Errorf("%+v", p)
 	}
+}
+
+func motorFrames(p *fakePort) int {
+	n := 0
+	for _, f := range p.written() {
+		if f.fn == funcMotor {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCancelledOldMoveDoesNotStopNewer(t *testing.T) {
+	b, _ := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	ctxA, cancelA := context.WithCancel(context.Background())
+	doneA := make(chan error, 1)
+	go func() { doneA <- b.MoveStraight(ctxA, 1000, 100, nil) }()
+	time.Sleep(50 * time.Millisecond)
+	cancelA()
+	start := time.Now()
+	doneB := make(chan error, 1)
+	go func() { doneB <- b.MoveStraight(context.Background(), 30, 100, nil) }()
+	time.Sleep(100 * time.Millisecond)
+	if moving, _ := b.IsMoving(context.Background()); !moving {
+		t.Error("newer move was stopped by the cancelled older one")
+	}
+	if err := <-doneB; err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d < 250*time.Millisecond {
+		t.Errorf("second move took %v, want ~300ms", d)
+	}
+	if err := <-doneA; !errors.Is(err, context.Canceled) {
+		t.Errorf("A returned %v", err)
+	}
+}
+
+func TestParentCancelStopsLoneMove(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- b.MoveStraight(ctx, 1000, 100, nil) }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("did not return")
+	}
+	if port.lastMotor(t) != ([4]float32{}) {
+		t.Error("motors running after cancel")
+	}
+}
+
+func TestCancelledOnEntrySendsNothing(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n := motorFrames(port)
+	if err := b.MoveStraight(ctx, 100, 100, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("MoveStraight: %v", err)
+	}
+	if err := b.Spin(ctx, 90, 30, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("Spin: %v", err)
+	}
+	if motorFrames(port) != n {
+		t.Error("cancelled call sent a motor frame")
+	}
+}
+
+func TestStopAfterReadError(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	ctx := context.Background()
+	b.SetVelocity(ctx, r3.Vector{Y: 100}, r3.Vector{}, nil)
+	port.w.CloseWithError(errors.New("boom"))
+	eventually(t, func() bool { return b.conn.err() != nil })
+	b.Stop(ctx, nil)
+	if port.lastMotor(t) != ([4]float32{}) {
+		t.Fatal("Stop after read error did not put zeros on the wire")
+	}
+}
+
+func TestNonFiniteRejected(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	ctx := context.Background()
+	nan, inf := math.NaN(), math.Inf(1)
+	n := len(port.written())
+	errs := []error{
+		b.SetVelocity(ctx, r3.Vector{Y: nan}, r3.Vector{}, nil),
+		b.SetVelocity(ctx, r3.Vector{Y: inf}, r3.Vector{}, nil),
+		b.SetVelocity(ctx, r3.Vector{}, r3.Vector{Z: nan}, nil),
+		b.SetPower(ctx, r3.Vector{Y: nan}, r3.Vector{}, nil),
+		b.SetPower(ctx, r3.Vector{}, r3.Vector{Z: inf}, nil),
+		b.MoveStraight(ctx, 100, nan, nil),
+		b.MoveStraight(ctx, 100, inf, nil),
+		b.Spin(ctx, nan, 30, nil),
+		b.Spin(ctx, 90, nan, nil),
+	}
+	for i, err := range errs {
+		if err == nil {
+			t.Errorf("call %d: want error", i)
+		}
+	}
+	if len(port.written()) != n {
+		t.Error("non-finite input wrote a frame")
+	}
+}
+
+func TestMoveStraightBackward(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	done := make(chan error, 1)
+	go func() { done <- b.MoveStraight(context.Background(), -1000, 100, nil) }()
+	eventually(t, func() bool { return motorFrames(port) >= 2 })
+	want := mecanumRPS(b.geo, -0.1, 0, 0)
+	got := port.lastMotor(t)
+	for i := range got {
+		if !near(float64(got[i]), float64(float32(want[i]))) {
+			t.Fatalf("motor %d: %v want %v", i+1, got[i], want[i])
+		}
+	}
+	b.Stop(context.Background(), nil)
+	<-done
+}
+
+func TestSpinNegativeIsClockwise(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	done := make(chan error, 1)
+	go func() { done <- b.Spin(context.Background(), -1000, 100, nil) }()
+	eventually(t, func() bool { return motorFrames(port) >= 2 })
+	want := mecanumRPS(b.geo, 0, 0, -100*math.Pi/180)
+	got := port.lastMotor(t)
+	for i := range got {
+		if !near(float64(got[i]), float64(float32(want[i]))) {
+			t.Fatalf("motor %d: %v want %v", i+1, got[i], want[i])
+		}
+	}
+	b.Stop(context.Background(), nil)
+	<-done
+}
+
+func TestSetPowerFraction(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	b.SetPower(context.Background(), r3.Vector{Y: 0.5}, r3.Vector{}, nil)
+	want := mecanumRPS(b.geo, 0.1, 0, 0)
+	if got := port.lastMotor(t); !near(float64(got[0]), float64(float32(want[0]))) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestAngularScaleApplied(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum", AngularScale: 2})
+	b.SetVelocity(context.Background(), r3.Vector{}, r3.Vector{Z: 30}, nil)
+	want := mecanumRPS(b.geo, 0, 0, 2*30*math.Pi/180)
+	if got := port.lastMotor(t); !near(float64(got[0]), float64(float32(want[0]))) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestWatchdogCancelsMove(t *testing.T) {
+	// The 100ms resend would feed a 50ms watchdog too late, so it fires mid-move.
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum", WatchdogMS: intp(50)})
+	done := make(chan error, 1)
+	go func() { done <- b.MoveStraight(context.Background(), 1000, 100, nil) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("MoveStraight kept running after watchdog stop")
+	}
+	n := motorFrames(port)
+	time.Sleep(250 * time.Millisecond)
+	if motorFrames(port) != n || port.lastMotor(t) != ([4]float32{}) {
+		t.Error("frames sent after watchdog stop")
+	}
+}
+
+func TestSupersededMoveDoesNotResend(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	ctx := context.Background()
+	done := make(chan error, 1)
+	go func() { done <- b.MoveStraight(ctx, 1000, 100, nil) }()
+	time.Sleep(50 * time.Millisecond)
+	b.SetVelocity(ctx, r3.Vector{Y: 50}, r3.Vector{}, nil)
+	time.Sleep(250 * time.Millisecond)
+	want := mecanumRPS(b.geo, 0.05, 0, 0)
+	if got := port.lastMotor(t); !near(float64(got[0]), float64(float32(want[0]))) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	<-done
 }

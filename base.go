@@ -92,6 +92,7 @@ type mentorBase struct {
 	lastCmd    time.Time
 	moving     bool
 	cancelMove context.CancelFunc // non-nil while MoveStraight/Spin runs
+	moveID     uint64             // identifies the current MoveStraight/Spin
 
 	closed    chan struct{}
 	wg        sync.WaitGroup
@@ -144,18 +145,26 @@ func newMentorBase(name resource.Name, cfg BaseConfig, logger logging.Logger) (*
 // vx forward, vy left (m/s), w CCW (rad/s). Scales are applied here. Caller holds b.mu.
 func (b *mentorBase) sendLocked(vx, vy, w float64) error {
 	vx, vy, w = vx*b.linScale, vy*b.linScale, w*b.angScale
+	stopping := vx == 0 && vy == 0 && w == 0
+	// A stop must reach the wire even after a read error; conn.write refuses then.
+	wr := b.conn.write
+	if stopping {
+		wr = b.conn.writeRaw
+	}
 	var err error
 	if b.drive == "mecanum" {
-		err = b.conn.write(funcMotor, motorPayload(mecanumRPS(b.geo, vx, vy, w)))
+		err = wr(funcMotor, motorPayload(mecanumRPS(b.geo, vx, vy, w)))
 	} else {
 		rps, pulse := ackermannRPS(b.geo, vx, w)
 		err = errors.Join(
-			b.conn.write(funcMotor, motorPayload(rps)),
-			b.conn.write(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(pulse)))),
+			wr(funcMotor, motorPayload(rps)),
+			wr(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(pulse)))),
 		)
 	}
-	b.lastCmd = time.Now()
-	b.moving = vx != 0 || vy != 0 || w != 0
+	if err == nil {
+		b.lastCmd = time.Now()
+		b.moving = !stopping
+	}
 	return err
 }
 
@@ -181,6 +190,9 @@ func (b *mentorBase) check(vx, vy, w float64) error {
 
 // SetVelocity: linear mm/s (+Y forward, +X right), angular deg/s (+Z CCW).
 func (b *mentorBase) SetVelocity(_ context.Context, linear, angular r3.Vector, _ map[string]interface{}) error {
+	if err := finite(linear.X, linear.Y, linear.Z, angular.X, angular.Y, angular.Z); err != nil {
+		return err
+	}
 	vx, vy, w := linear.Y/1000, -linear.X/1000, angular.Z*math.Pi/180
 	if err := b.check(vx, vy, w); err != nil {
 		return err
@@ -191,10 +203,22 @@ func (b *mentorBase) SetVelocity(_ context.Context, linear, angular r3.Vector, _
 	return b.sendLocked(vx, vy, w)
 }
 
+func finite(vs ...float64) error {
+	for _, v := range vs {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("non-finite value in base command")
+		}
+	}
+	return nil
+}
+
 func clamp1(v float64) float64 { return math.Max(-1, math.Min(1, v)) }
 
 // SetPower: fractions of max_linear_mps / max_angular_rads. On ackermann, angular alone steers without driving.
 func (b *mentorBase) SetPower(_ context.Context, linear, angular r3.Vector, _ map[string]interface{}) error {
+	if err := finite(linear.X, linear.Y, linear.Z, angular.X, angular.Y, angular.Z); err != nil {
+		return err
+	}
 	vx, vy, w := clamp1(linear.Y)*b.maxLin, -clamp1(linear.X)*b.maxLin, clamp1(angular.Z)*b.maxAng
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -202,7 +226,7 @@ func (b *mentorBase) SetPower(_ context.Context, linear, angular r3.Vector, _ ma
 		b.cancelMoveLocked()
 		b.lastCmd, b.moving = time.Now(), false
 		return errors.Join(
-			b.conn.write(funcMotor, motorPayload([4]float64{})),
+			b.conn.writeRaw(funcMotor, motorPayload([4]float64{})),
 			b.conn.write(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(steerPulse(clamp1(angular.Z)*maxSteer))))),
 		)
 	}
@@ -217,6 +241,12 @@ func sign(v float64) float64 { return math.Copysign(1, v) }
 
 // MoveStraight is open-loop: hold the velocity for |distance/speed|, then stop.
 func (b *mentorBase) MoveStraight(ctx context.Context, distanceMm int, mmPerSec float64, _ map[string]interface{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := finite(mmPerSec); err != nil {
+		return err
+	}
 	if distanceMm == 0 || mmPerSec == 0 {
 		return b.Stop(ctx, nil)
 	}
@@ -227,8 +257,14 @@ func (b *mentorBase) MoveStraight(ctx context.Context, distanceMm int, mmPerSec 
 
 // Spin is open-loop: hold the turn rate for |angle/rate|, then stop. Not supported on ackermann.
 func (b *mentorBase) Spin(ctx context.Context, angleDeg, degsPerSec float64, _ map[string]interface{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if b.drive == "ackermann" {
 		return errSpinInPlace
+	}
+	if err := finite(angleDeg, degsPerSec); err != nil {
+		return err
 	}
 	if angleDeg == 0 || degsPerSec == 0 {
 		return b.Stop(ctx, nil)
@@ -246,6 +282,8 @@ func (b *mentorBase) runMove(parent context.Context, dur time.Duration, vx, vy, 
 	b.mu.Lock()
 	b.cancelMoveLocked()
 	b.cancelMove = cancel
+	b.moveID++
+	mine := b.moveID
 	err := b.sendLocked(vx, vy, w)
 	b.mu.Unlock()
 	if err != nil {
@@ -259,10 +297,17 @@ func (b *mentorBase) runMove(parent context.Context, dur time.Duration, vx, vy, 
 	for {
 		select {
 		case <-ctx.Done():
-			if parent.Err() != nil {
-				return errors.Join(parent.Err(), b.Stop(context.Background(), nil))
+			if parent.Err() == nil {
+				return nil // superseded
 			}
-			return nil // superseded
+			// Only stop if no newer command has taken over since we started.
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.cancelMove != nil && b.moveID == mine {
+				b.cancelMoveLocked()
+				return errors.Join(parent.Err(), b.sendLocked(0, 0, 0))
+			}
+			return parent.Err()
 		case <-timer.C:
 			b.mu.Lock()
 			defer b.mu.Unlock()
