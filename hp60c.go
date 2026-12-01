@@ -154,19 +154,23 @@ func register(depth []uint16, c hpCalib, withPoints bool) ([]uint16, []hpPoint) 
 			}
 			Z := float64(z)
 			px, py := (float64(u)-d.cx)/d.fx*Z, ry*Z
-			xc := R[0]*px + R[1]*py + R[2]*Z + t[0]
-			yc := R[3]*px + R[4]*py + R[5]*Z + t[1]
-			zc := R[6]*px + R[7]*py + R[8]*Z + t[2]
+			// float64(...) around each product stops arm64 fusing multiply-adds, so every
+			// architecture rounds the same way (footprint edges sit on pixel centres).
+			xc := float64(R[0]*px) + float64(R[1]*py) + float64(R[2]*Z) + t[0]
+			yc := float64(R[3]*px) + float64(R[4]*py) + float64(R[5]*Z) + t[1]
+			zc := float64(R[6]*px) + float64(R[7]*py) + float64(R[8]*Z) + t[2]
 			if !(zc >= 0.5 && zc < 65535.5) {
 				continue
 			}
-			uf, vf := xc/zc*k.fx+k.cx, yc/zc*k.fy+k.cy
+			uf, vf := float64(xc/zc*k.fx)+k.cx, float64(yc/zc*k.fy)+k.cy
 			if withPoints {
 				if uf > -0.5 && uf < hpWidth-0.5 && vf > -0.5 && vf < hpHeight-0.5 {
 					pts = append(pts, hpPoint{xc, yc, zc, int(math.Round(uf)), int(math.Round(vf))})
 				}
 			}
-			hx, hy := sx*Z/zc, sy*Z/zc
+			// Footprints tile edge to edge, so an edge often lands exactly on a pixel centre; the
+			// 1e-6 px margin keeps rounding from dropping that centre and leaving a gap column.
+			hx, hy := sx*Z/zc+1e-6, sy*Z/zc+1e-6
 			c0, c1 := math.Max(math.Ceil(uf-hx), 0), math.Min(math.Floor(uf+hx), hpWidth-1)
 			r0, r1 := math.Max(math.Ceil(vf-hy), 0), math.Min(math.Floor(vf+hy), hpHeight-1)
 			if !(c0 <= c1 && r0 <= r1) {

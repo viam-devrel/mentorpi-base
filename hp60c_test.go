@@ -189,15 +189,18 @@ func TestRegisterFillsDenserColourGrid(t *testing.T) {
 	for i := range depth {
 		depth[i] = 1000
 	}
-	reg, _ := register(depth, testCalib(450, 600), false) // colour f / depth f = 1.33
-	filled := 0
-	for _, v := range reg {
-		if v != 0 {
-			filled++
+	// 450/600 tiles footprints edge to edge exactly; 440/586.35 is the bench unit's ratio.
+	for _, f := range [][2]float64{{450, 600}, {440, 586.35}} {
+		reg, _ := register(depth, testCalib(f[0], f[1]), false)
+		filled := 0
+		for _, v := range reg {
+			if v != 0 {
+				filled++
+			}
 		}
-	}
-	if frac := float64(filled) / float64(len(reg)); frac < 0.95 {
-		t.Errorf("only %.1f%% of colour pixels filled; centre-only projection would give ~56%%", 100*frac)
+		if frac := float64(filled) / float64(len(reg)); frac < 0.999 {
+			t.Errorf("f %v/%v: only %.1f%% of colour pixels filled; a flat wall should fill all of them", f[0], f[1], 100*frac)
+		}
 	}
 }
 
