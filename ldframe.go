@@ -54,6 +54,7 @@ type ldPacket struct {
 func parseLDPacket(p []byte) ldPacket {
 	start := binary.LittleEndian.Uint16(p[4:])
 	end := binary.LittleEndian.Uint16(p[42:])
+	// Deliberately float: the reference truncates diff/11 in integers (~0.1° error by point 11).
 	step := float64((uint32(end)+36000-uint32(start))%36000) / 100 / (ldPoints - 1)
 	pk := ldPacket{start: float64(start) / 100}
 	for i := 0; i < ldPoints; i++ {

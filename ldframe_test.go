@@ -80,3 +80,27 @@ func TestLDResyncAndBadCRC(t *testing.T) {
 		t.Fatalf("got %+v, want only the good packet", got)
 	}
 }
+
+// Golden CRCs computed independently from the reference driver's CrcTable.
+func TestLDCRCGolden(t *testing.T) {
+	if got := ldTestPacket(1000, 2100, allDist(1000))[46]; got != 0x98 {
+		t.Errorf("crc = %#x, want 0x98", got)
+	}
+	if got := ldTestPacket(35500, 600, allDist(500))[46]; got != 0x25 {
+		t.Errorf("crc = %#x, want 0x25", got)
+	}
+}
+
+func TestLDChunkedFalseHeaderResync(t *testing.T) {
+	stream := append([]byte{0x54, 0x2C, 0x01}, ldTestPacket(1200, 2300, allDist(800))...)
+	for n := 1; n <= 50; n++ {
+		var dec ldDecoder
+		var got []ldPacket
+		for i := 0; i < len(stream); i += n {
+			got = append(got, dec.feed(stream[i:min(i+n, len(stream))])...)
+		}
+		if len(got) != 1 || got[0].start != 12 {
+			t.Fatalf("chunk %d: got %+v, want one good packet", n, got)
+		}
+	}
+}
