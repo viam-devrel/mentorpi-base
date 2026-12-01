@@ -28,7 +28,7 @@ type yawIntegrator struct {
 func (y *yawIntegrator) step(gzDeg float64, cmd bodyVel, now time.Time) yawState {
 	gz := gzDeg * math.Pi / 180 * gyroYawSign
 	dt := now.Sub(y.last)
-	integrate := !y.last.IsZero() && dt > 0 && dt <= maxIMUGap
+	integrate := dt > 0 && dt <= maxIMUGap
 	y.last = now
 	if cmd.isZero() && now.Sub(cmd.zeroSince) >= stillAfter {
 		y.s.bias += biasAlpha * (gz - y.s.bias)

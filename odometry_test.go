@@ -120,6 +120,13 @@ func TestYawStillLearnsBiasAndHolds(t *testing.T) {
 	if s.yaw != 0 || s.rate != 0 {
 		t.Errorf("parked: yaw %v rate %v, want 0 0", s.yaw, s.rate)
 	}
+	// single step: EMA weight and rate reset
+	var y2 yawIntegrator
+	y2.s.rate = 1
+	s = y2.step(0.5, still, t0)
+	if !within(s.bias, 0.01*0.5*math.Pi/180, 1e-15) || s.rate != 0 {
+		t.Errorf("single parked step: bias %v rate %v", s.bias, s.rate)
+	}
 }
 
 func TestYawIntegratesWhileMoving(t *testing.T) {
@@ -135,9 +142,14 @@ func TestYawIntegratesWhileMoving(t *testing.T) {
 func TestYawIntegratesUntilStillForOneSecond(t *testing.T) {
 	var y yawIntegrator
 	t0 := time.Unix(1000, 0)
-	s := feedYaw(&y, 10, bodyVel{zeroSince: t0}, t0, 51, 10*time.Millisecond) // 0.5 s after stopping
-	if s.yaw <= 0 {
-		t.Errorf("yaw %v: must keep integrating for stillAfter after a stop", s.yaw)
+	cmd := bodyVel{zeroSince: t0}
+	s := feedYaw(&y, 10, cmd, t0, 100, 10*time.Millisecond) // t0 .. t0+0.99 s
+	if want := 0.99 * 10 * math.Pi / 180; !within(s.yaw, want, 1e-9) {
+		t.Fatalf("yaw %v, want %v: must integrate until stillAfter", s.yaw, want)
+	}
+	s2 := y.step(10, cmd, t0.Add(time.Second))
+	if s2.yaw != s.yaw || s2.rate != 0 {
+		t.Errorf("at stillAfter: yaw %v (was %v) rate %v, want held and 0", s2.yaw, s.yaw, s2.rate)
 	}
 }
 
@@ -153,6 +165,11 @@ func TestYawSkipsGaps(t *testing.T) {
 	if want := 10 * math.Pi / 180 * 0.01; !within(s.yaw, want, 1e-12) {
 		t.Errorf("yaw %v, want %v", s.yaw, want)
 	}
+	prev := s.yaw
+	s = y.step(10, mv, t0.Add(310*time.Millisecond)) // exactly maxIMUGap: integrates
+	if want := prev + 10*math.Pi/180*0.1; !within(s.yaw, want, 1e-12) {
+		t.Errorf("yaw %v, want %v: a gap of exactly maxIMUGap must integrate", s.yaw, want)
+	}
 }
 
 func TestYawWraps(t *testing.T) {
@@ -164,6 +181,9 @@ func TestYawWraps(t *testing.T) {
 	s := y.step(180, mv, t0.Add(10*time.Millisecond)) // +π/100
 	if want := -math.Pi + (math.Pi/100 - 0.01); !within(s.yaw, want, 1e-12) {
 		t.Errorf("yaw %v, want %v", s.yaw, want)
+	}
+	if wrapPi(-math.Pi) != math.Pi || !within(wrapPi(-math.Pi-0.01), math.Pi-0.01, 1e-12) {
+		t.Errorf("wrapPi lower edge: %v, %v", wrapPi(-math.Pi), wrapPi(-math.Pi-0.01))
 	}
 }
 
