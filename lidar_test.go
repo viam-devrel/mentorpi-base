@@ -1,0 +1,146 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang/geo/r3"
+	"go.viam.com/rdk/components/camera"
+	"go.viam.com/rdk/pointcloud"
+)
+
+func newTestLidar(t *testing.T) (*ld19, *fakePort) {
+	t.Helper()
+	port := newFakePort()
+	old := openLidar
+	openLidar = func(string) (io.ReadWriteCloser, error) { return port, nil }
+	t.Cleanup(func() { openLidar = old })
+	l, err := newLidar(camera.Named("lidar"), lidarConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close(context.Background()) })
+	return l, port
+}
+
+// sendRevolution sends 12 packets of 12 points covering 0–357.5°, then one packet at 0° that
+// closes the revolution.
+func sendRevolution(t *testing.T, port *fakePort, dist uint16) {
+	t.Helper()
+	for k := uint16(0); k < 12; k++ {
+		port.send(t, ldTestPacket(k*3000, k*3000+2750, allDist(dist)))
+	}
+	port.send(t, ldTestPacket(0, 2750, allDist(dist)))
+}
+
+func TestLidarPublishesRevolutionOnWrap(t *testing.T) {
+	l, port := newTestLidar(t)
+	ctx := context.Background()
+	if _, err := l.NextPointCloud(ctx, nil); err == nil {
+		t.Fatal("want no-data error before the first revolution")
+	}
+	sendRevolution(t, port, 1000)
+	eventually(t, func() bool { pc, err := l.NextPointCloud(ctx, nil); return err == nil && pc.Size() == 144 })
+}
+
+func TestLidarClockwiseBecomesCCWInMillimetres(t *testing.T) {
+	l, port := newTestLidar(t)
+	port.send(t, ldTestPacket(9000, 9000, allDist(1000))) // 12 returns at LD19 90° (clockwise)
+	port.send(t, ldTestPacket(0, 0, allDist(1000)))       // wrap closes it
+	var pc pointcloud.PointCloud
+	eventually(t, func() bool { var err error; pc, err = l.NextPointCloud(context.Background(), nil); return err == nil })
+	pc.Iterate(0, 0, func(p r3.Vector, _ pointcloud.Data) bool {
+		if !within(p.X, 0, 1e-6) || !within(p.Y, -1000, 1e-6) || p.Z != 0 {
+			t.Errorf("point %v, want (0, -1000, 0) mm", p)
+		}
+		return true
+	})
+	var buf bytes.Buffer
+	if err := pointcloud.ToPCD(pc, &buf, pointcloud.PCDAscii); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "0.000000 -1.000000 0.000000") {
+		t.Errorf("PCD not in meters:\n%s", buf.String())
+	}
+}
+
+func TestLidarStale(t *testing.T) {
+	old := lidarStaleAfter
+	lidarStaleAfter = 30 * time.Millisecond
+	defer func() { lidarStaleAfter = old }()
+	l, port := newTestLidar(t)
+	sendRevolution(t, port, 1000)
+	eventually(t, func() bool { _, err := l.NextPointCloud(context.Background(), nil); return err == nil })
+	time.Sleep(60 * time.Millisecond)
+	if _, err := l.NextPointCloud(context.Background(), nil); err == nil {
+		t.Error("want stale error")
+	}
+}
+
+func TestLidarReadErrorStored(t *testing.T) {
+	l, port := newTestLidar(t)
+	port.w.CloseWithError(errors.New("unplugged"))
+	eventually(t, func() bool {
+		_, err := l.NextPointCloud(context.Background(), nil)
+		return err != nil && strings.Contains(err.Error(), "unplugged")
+	})
+}
+
+func TestLidarCameraContract(t *testing.T) {
+	l, _ := newTestLidar(t)
+	ctx := context.Background()
+	if _, _, err := l.Images(ctx, nil, nil); err == nil {
+		t.Error("Images: want error")
+	}
+	p, err := l.Properties(ctx)
+	if err != nil || !p.SupportsPCD {
+		t.Errorf("Properties %+v %v", p, err)
+	}
+	if g, err := l.Geometries(ctx, nil); g != nil || err != nil {
+		t.Errorf("Geometries %v %v", g, err)
+	}
+}
+
+func TestLidarCloseStopsReader(t *testing.T) {
+	l, port := newTestLidar(t)
+	if err := l.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !port.closed.Load() {
+		t.Error("port not closed")
+	}
+	l.Close(context.Background()) // second Close is a no-op
+}
+
+// TestLidarGoldenCapture replays raw bytes recorded from a real LD19 (spec 2 bench item 3).
+func TestLidarGoldenCapture(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ld19.bin")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("testdata/ld19.bin not recorded yet (spec 2 bench item 3)")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dec ldDecoder
+	var asm ldAssembler
+	var revs [][]r3.Vector
+	for _, pk := range dec.feed(raw) {
+		if rev := asm.add(pk); rev != nil {
+			revs = append(revs, rev)
+		}
+	}
+	if len(revs) < 3 {
+		t.Fatalf("%d revolutions in capture, want ≥ 3", len(revs))
+	}
+	for i, rev := range revs[1:] { // the first may be partial
+		if n := len(rev); n < 400 || n > 520 {
+			t.Errorf("revolution %d: %d points, want 400–520", i+1, n)
+		}
+	}
+}
