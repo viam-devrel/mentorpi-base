@@ -8,7 +8,7 @@ import (
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
 func TestMecanumMatchesHiwonder(t *testing.T) {
-	g := geometry{wheelbase: 0.1368, track: 0.1446, wheelDiameter: 0.065}
+	g := defaultGeometry["mecanum"]
 	for _, c := range loadVectors(t).Mecanum {
 		got := mecanumRPS(g, c.VX, c.VY, c.W)
 		for i := range got {

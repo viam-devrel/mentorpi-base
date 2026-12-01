@@ -1,0 +1,155 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"go.bug.st/serial"
+)
+
+// Package-level so tests can swap them.
+var (
+	openPort    = openSerial
+	settleDelay = 500 * time.Millisecond // Hiwonder's SDK sleeps 0.5 s after open
+	staleAfter  = time.Second
+)
+
+func openSerial(path string) (io.ReadWriteCloser, error) {
+	return serial.Open(path, &serial.Mode{
+		BaudRate:          1_000_000,
+		InitialStatusBits: &serial.ModemOutputBits{RTS: false, DTR: false},
+	})
+}
+
+type sample[T any] struct {
+	v  T
+	at time.Time
+}
+
+// conn is one open board link shared by every model in the process.
+type conn struct {
+	path string
+	port io.ReadWriteCloser
+	refs int // guarded by registryMu
+	done chan struct{}
+
+	wmu sync.Mutex // serializes frames on the wire
+
+	imu     atomic.Pointer[sample[[6]float32]] // ax, ay, az (g), gx, gy, gz (deg/s)
+	battery atomic.Pointer[sample[uint16]]     // raw SYS 04 value (assumed mV)
+	readErr atomic.Pointer[error]
+}
+
+var (
+	registryMu sync.Mutex
+	registry   = map[string]*conn{}
+)
+
+// acquire returns the shared conn for path, opening it on first use. registryMu is held for the
+// whole open, so concurrent constructors wait and then share one conn; the port never opens twice.
+func acquire(path string) (*conn, error) {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	if c, ok := registry[path]; ok {
+		c.refs++
+		return c, nil
+	}
+	port, err := openPort(path)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	time.Sleep(settleDelay)
+	c := &conn{path: path, port: port, refs: 1, done: make(chan struct{})}
+	go c.readLoop()
+	registry[path] = c
+	return c, nil
+}
+
+// release drops one reference. The last one stops the motors and closes the port.
+func (c *conn) release() error {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	c.refs--
+	if c.refs > 0 {
+		return nil
+	}
+	delete(registry, c.path)
+	stopErr := c.write(funcMotor, motorPayload([4]float64{}))
+	closeErr := c.port.Close()
+	<-c.done
+	return errors.Join(stopErr, closeErr)
+}
+
+func (c *conn) err() error {
+	if p := c.readErr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (c *conn) write(fn byte, data []byte) error {
+	if err := c.err(); err != nil {
+		return err
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	_, err := c.port.Write(encode(fn, data))
+	return err
+}
+
+func (c *conn) readLoop() {
+	defer close(c.done)
+	var d decoder
+	buf := make([]byte, 256)
+	for {
+		n, err := c.port.Read(buf)
+		for _, b := range buf[:n] {
+			if f, ok := d.feed(b); ok {
+				c.handle(f)
+			}
+		}
+		if err != nil {
+			e := fmt.Errorf("serial %s: %w (restart the module to reconnect)", c.path, err)
+			c.readErr.Store(&e)
+			return
+		}
+	}
+}
+
+func (c *conn) handle(f frame) {
+	now := time.Now()
+	switch {
+	case f.fn == funcIMU && len(f.data) == 24:
+		s := sample[[6]float32]{at: now}
+		for i := range s.v {
+			s.v[i] = math.Float32frombits(binary.LittleEndian.Uint32(f.data[i*4:]))
+		}
+		c.imu.Store(&s)
+	case f.fn == funcSys && len(f.data) == 3 && f.data[0] == 0x04:
+		c.battery.Store(&sample[uint16]{v: binary.LittleEndian.Uint16(f.data[1:]), at: now})
+	}
+	// KEY, GAMEPAD, SBUS, servo replies: dropped until a later spec needs them.
+}
+
+// fresh returns the latest value in slot, or an error if the link is dead, nothing has
+// arrived, or the newest value is older than staleAfter. Never a zero value posing as data.
+func fresh[T any](c *conn, slot *atomic.Pointer[sample[T]], what string) (T, error) {
+	var zero T
+	if err := c.err(); err != nil {
+		return zero, err
+	}
+	s := slot.Load()
+	if s == nil {
+		return zero, fmt.Errorf("no %s data received from the MentorPi board yet", what)
+	}
+	if age := time.Since(s.at); age > staleAfter {
+		return zero, fmt.Errorf("%s data is stale (%s old)", what, age.Round(time.Millisecond))
+	}
+	return s.v, nil
+}

@@ -1,6 +1,4 @@
 go.bug.st/serial v1.8.0 h1:ZtnmN8aYXtPlTghwSvDWPHKBHL9TM6oFDa+KpSn4SQE=
 go.bug.st/serial v1.8.0/go.mod h1:d0MmS16Qt9b1m06yoYRNUXhRRTJV5Qg2S5EKqQtnayQ=
-go.viam.com/rdk v1.17.0 h1:TcSwscXHOOb8JCx5Nr7kqqv2dDQ+atWnEzl0HGPzYI4=
-go.viam.com/rdk v1.17.0/go.mod h1:aefXHuWn6Uk2IkiiM41dqlMZnb1qb5U/9n/9CwmK8Qk=
 golang.org/x/sys v0.48.0 h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=
 golang.org/x/sys v0.48.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
