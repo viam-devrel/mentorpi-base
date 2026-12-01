@@ -28,7 +28,7 @@ A1 cannot spin in place: `Spin`, and `SetVelocity` with zero linear and nonzero 
 {}
 ```
 
-Optional `serial_path`. All three models share one serial connection.
+Optional `serial_path`. The base, imu, battery and odometry models share one serial connection.
 
 ### devrel:mentorpi:odometry
 
@@ -51,7 +51,7 @@ There are no wheel encoders, so this is dead reckoning. While the base has been 
 { "serial_path": "/dev/ttyUSB0" }
 ```
 
-The LDROBOT LD19 at 230400 baud. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the LD19's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`). The LD19's USB adapter is a CP2102, so its `ttyUSB*` number can change; a udev symlink pins it:
+`serial_path` is optional and defaults to `/dev/ttyUSB0`. The LDROBOT LD19 at 230400 baud. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the LD19's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`). The LD19's USB adapter is a CP2102, so its `ttyUSB*` number can change; a udev symlink pins it:
 
 ```
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="ldlidar"
