@@ -57,6 +57,8 @@ There are no wheel encoders, so this is dead reckoning. While the base has been 
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="ldlidar"
 ```
 
+The fragment uses `/dev/ldlidar` for this reason. Don't point the lidar at the board's port: the board can also enumerate as `/dev/ttyUSB0`. viam-server runs as root, which can open a port another process already holds. The lidar would reset the board link to 230400 baud, and the IMU would go stale and base commands would be garbled with no clear error.
+
 Check the vendor and product IDs with `lsusb` first: other CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
 
 ## Navigation (M1)
