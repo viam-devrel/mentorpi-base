@@ -30,6 +30,35 @@ A1 cannot spin in place: `Spin`, and `SetVelocity` with zero linear and nonzero 
 
 Optional `serial_path`. All three models share one serial connection.
 
+### devrel:mentorpi:odometry
+
+```json
+{}
+```
+
+Optional `serial_path`; shares the board connection.
+- **LinearVelocity:** the base's last requested velocity.
+- **AngularVelocity:** the gyro z rate with its learned bias removed.
+- **Orientation:** yaw integrated from the gyro at the IMU's rate.
+
+All values are in Viam axes: +Y forward, +X right, yaw counterclockwise from where the module started. Readings also carry `odom_yaw_deg`.
+
+There are no wheel encoders, so this is dead reckoning. While the base has been commanded to zero for 1 s, yaw is held and the gyro bias is re-learned, so a robot pushed by hand doesn't register. Built for [nav-stack](https://github.com/viam-labs/nav-stack): use it as both `movement_sensor` and `heading_sensor`.
+
+### devrel:mentorpi:lidar
+
+```json
+{ "serial_path": "/dev/ttyUSB0" }
+```
+
+The LDROBOT LD19 at 230400 baud. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the LD19's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`). The LD19's USB adapter is a CP2102, so its `ttyUSB*` number can change; a udev symlink pins it:
+
+```
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="ldlidar"
+```
+
+Check the vendor and product IDs with `lsusb` first: other CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
+
 ## Setup notes
 
 - `/dev/rrc` is a udev symlink from Hiwonder's image. On a stock OS the board (CH9102, USB id `1a86:55d4`) shows up as `/dev/ttyACM0` or `/dev/ttyUSB0`: set `serial_path`, or add a rule such as `SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", SYMLINK+="rrc", MODE="0666", ENV{ID_MM_PORT_IGNORE}="1"` in `/etc/udev/rules.d/99-rrc.rules`. The last part stops ModemManager probing the board, as Hiwonder's own rule does.
