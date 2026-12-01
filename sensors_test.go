@@ -144,12 +144,7 @@ func TestBatteryStale(t *testing.T) {
 }
 
 func TestIMUCloseTwiceKeepsSharedConn(t *testing.T) {
-	imu, bat, port := newTestSensors(t)
-	extra, err := acquire("/dev/rrc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer extra.release()
+	imu, bat, port := newTestSensors(t) // 2 refs: without sync.Once, a double Close would drop both
 	imu.Close(context.Background())
 	imu.Close(context.Background())
 	if port.closed.Load() {
