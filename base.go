@@ -298,7 +298,9 @@ func (b *mentorBase) runMove(parent context.Context, dur time.Duration, vx, vy, 
 		select {
 		case <-ctx.Done():
 			if parent.Err() == nil {
-				return nil // superseded
+				b.mu.Lock()
+				b.mu.Unlock() // the superseder cancels and writes under b.mu; wait for it to finish
+				return nil    // superseded
 			}
 			// Only stop if no newer command has taken over since we started.
 			b.mu.Lock()
