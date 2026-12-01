@@ -1,6 +1,6 @@
 # devrel:mentorpi
 
-Viam module for the Hiwonder MentorPi (M1 mecanum, A1 Ackermann). Talks directly to the RRC Lite STM32 board on `/dev/rrc`; no ROS.
+Viam module for the Hiwonder MentorPi (M1 mecanum, A1 Ackermann). Talks directly to the RRC Lite STM32 board over USB serial (`/dev/ttyACM0`); no ROS.
 
 ## Models
 
@@ -13,7 +13,7 @@ Viam module for the Hiwonder MentorPi (M1 mecanum, A1 Ackermann). Talks directly
 | Attribute | Default | Notes |
 |---|---|---|
 | `drive` | required | `mecanum` (M1) or `ackermann` (A1) |
-| `serial_path` | `/dev/rrc` | |
+| `serial_path` | `/dev/ttyACM0` | |
 | `wheelbase_m`, `track_m`, `wheel_diameter_m` | M1: 0.1368 / 0.1446 / 0.065; A1: 0.145 / 0.133 / 0.067 | |
 | `linear_scale`, `angular_scale` | 1.0 | commanded ÷ measured; e.g. asked 1000 mm, went 930 mm → 1.075 |
 | `max_linear_mps`, `max_angular_rads` | 0.2, 0.5 | full-scale for `SetPower` |
@@ -53,25 +53,25 @@ There are no wheel encoders, so this is dead reckoning. While the base has been 
 
 `serial_path` is optional and defaults to `/dev/ttyUSB0`. Works with the LDROBOT LD19 and the YDLIDAR T-mini Plus/Pro, both at 230400 baud. The protocol is detected from the first valid packet. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the lidar's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`).
 
-The lidar's `ttyUSB*` number can change, so pin it with a udev symlink. The MentorPi M1's T-mini sits behind a CH340 adapter (`1a86:7523`); an LD19 uses a CP2102 (`10c4:ea60`):
+The MentorPi M1's T-mini sits behind a CH340 adapter (`1a86:7523`), and an LD19 uses a CP2102 (`10c4:ea60`). Both show up as `ttyUSB*`. If another USB serial device could take `ttyUSB0`, pin the lidar with a udev symlink and set `serial_path` to it:
 
 ```
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="ldlidar"
 ```
 
-The fragment uses `/dev/ldlidar` for this reason. Don't point the lidar at the board's port: the board can also enumerate as a `ttyUSB*` device. viam-server runs as root, which can open a port another process already holds. The lidar would reset the board link to 230400 baud, and the IMU would go stale and base commands would be garbled with no clear error.
+Don't point the lidar at the board's port. viam-server runs as root, which can open a port another process already holds. The lidar would reset the board link to 230400 baud, and the IMU would go stale and base commands would be garbled with no clear error.
 
 Check the vendor and product IDs with `lsusb` first: other CH340 or CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
 
 ## Navigation (M1)
 
 `fragments/mentorpi-m1-nav.json` sets up the M1 for nav-stack mapping and navigation, and is the source for the Viam fragment `mentorpi-m1-nav`.
-Override `serial_path` for `base` and `lidar`, and the `slam` `mode` (`mapping` to `localizing`), with fragment overrides.
+Override `serial_path` for `base` and `lidar` if your devices enumerate elsewhere, and the `slam` `mode` (`mapping` to `localizing`), with fragment overrides.
 The A1 is not supported by nav-stack (no Ackermann planner).
 
 ## Setup notes
 
-- `/dev/rrc` is a udev symlink from Hiwonder's image. On a stock OS the board (CH9102, USB id `1a86:55d4`) shows up as `/dev/ttyACM0` or `/dev/ttyUSB0`: set `serial_path`, or add a rule such as `SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", SYMLINK+="rrc", MODE="0666", ENV{ID_MM_PORT_IGNORE}="1"` in `/etc/udev/rules.d/99-rrc.rules`. The last part stops ModemManager probing the board, as Hiwonder's own rule does.
+- On stock Raspberry Pi OS the board (CH9102, USB id `1a86:55d4`) is `/dev/ttyACM0`, the default. Hiwonder's image also has a `/dev/rrc` symlink to it, which works as `serial_path`. If ModemManager is installed, stop it probing the board with a rule such as `SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ENV{ID_MM_PORT_IGNORE}="1"` in `/etc/udev/rules.d/99-rrc.rules`, as Hiwonder's own rule does.
 - On Ubuntu, `brltty` can grab CH34x/CH910x serial chips and make the device disappear; `sudo apt remove brltty` if so.
 - On the bench A1, both the rear motors and the steering ran opposite to Hiwonder's `ackermann.py`. `ackermannDriveSign` and `benchSteer` in `base.go` reverse them. Mecanum strafe direction and Ackermann steering centre are fixed in code (`base.go`, `kinematics.go`); if the bench shows one reversed, it's a one-character sign change.
 

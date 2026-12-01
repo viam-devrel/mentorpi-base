@@ -26,9 +26,13 @@ type serialConfig struct {
 	resource.TriviallyValidateConfig
 }
 
+// defaultBoardPath is where the RRC Lite board (CH9102, 1a86:55d4) enumerates on stock Raspberry
+// Pi OS. Hiwonder's image adds a /dev/rrc symlink; set serial_path to use it.
+const defaultBoardPath = "/dev/ttyACM0"
+
 func (c serialConfig) path() string {
 	if c.SerialPath == "" {
-		return "/dev/rrc"
+		return defaultBoardPath
 	}
 	return c.SerialPath
 }

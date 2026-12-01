@@ -112,7 +112,7 @@ func newMentorBase(name resource.Name, cfg BaseConfig, logger logging.Logger) (*
 	g := defaultGeometry[cfg.Drive]
 	path := cfg.SerialPath
 	if path == "" {
-		path = "/dev/rrc"
+		path = defaultBoardPath
 	}
 	c, err := acquire(path)
 	if err != nil {
