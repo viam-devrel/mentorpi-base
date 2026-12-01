@@ -371,7 +371,8 @@ func TestWatchdogCancelsMove(t *testing.T) {
 	}
 }
 
-func TestSupersededMoveDoesNotResend(t *testing.T) {
+// Checks the newer command survives; the in-tick "superseded" guard is not deterministically testable.
+func TestSupersededMoveLeavesNewerCommand(t *testing.T) {
 	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
 	ctx := context.Background()
 	done := make(chan error, 1)

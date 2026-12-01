@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/golang/geo v0.0.0-20230421003525-6adc56603217
+	github.com/kellydunn/golang-geo v0.7.0
 	go.bug.st/serial v1.8.0
 	go.viam.com/rdk v1.17.0
 )
@@ -97,7 +98,6 @@ require (
 	github.com/improbable-eng/grpc-web v0.15.0 // indirect
 	github.com/jedib0t/go-pretty/v6 v6.4.6 // indirect
 	github.com/jhump/protoreflect v1.15.6 // indirect
-	github.com/kellydunn/golang-geo v0.7.0 // indirect
 	github.com/klauspost/compress v1.18.7 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/kylelemons/go-gypsy v1.0.0 // indirect
