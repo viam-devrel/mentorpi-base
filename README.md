@@ -59,6 +59,12 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="l
 
 Check the vendor and product IDs with `lsusb` first: other CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
 
+## Navigation (M1)
+
+`fragments/mentorpi-m1-nav.json` sets up the M1 for nav-stack mapping and navigation, and is the source for the Viam fragment `mentorpi-m1-nav`.
+Override `serial_path` for `base` and `lidar`, and the `slam` `mode` (`mapping` to `localizing`), with fragment overrides.
+The A1 is not supported by nav-stack (no Ackermann planner).
+
 ## Setup notes
 
 - `/dev/rrc` is a udev symlink from Hiwonder's image. On a stock OS the board (CH9102, USB id `1a86:55d4`) shows up as `/dev/ttyACM0` or `/dev/ttyUSB0`: set `serial_path`, or add a rule such as `SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", SYMLINK+="rrc", MODE="0666", ENV{ID_MM_PORT_IGNORE}="1"` in `/etc/udev/rules.d/99-rrc.rules`. The last part stops ModemManager probing the board, as Hiwonder's own rule does.

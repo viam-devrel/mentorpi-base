@@ -1,0 +1,64 @@
+{
+  "modules": [
+    { "type": "registry", "name": "devrel_mentorpi", "module_id": "devrel:mentorpi", "version": "latest" },
+    { "type": "registry", "name": "viam-labs_nav-stack", "module_id": "viam-labs:nav-stack", "version": "latest" }
+  ],
+  "components": [
+    {
+      "name": "base", "api": "rdk:component:base", "model": "devrel:mentorpi:base",
+      "attributes": { "drive": "mecanum" },
+      "frame": { "parent": "world" }
+    },
+    { "name": "imu", "api": "rdk:component:movement_sensor", "model": "devrel:mentorpi:imu", "attributes": {} },
+    { "name": "battery", "api": "rdk:component:power_sensor", "model": "devrel:mentorpi:battery", "attributes": {} },
+    { "name": "odometry", "api": "rdk:component:movement_sensor", "model": "devrel:mentorpi:odometry", "attributes": {} },
+    {
+      "name": "lidar", "api": "rdk:component:camera", "model": "devrel:mentorpi:lidar",
+      "attributes": { "serial_path": "/dev/ttyUSB0" },
+      "frame": {
+        "parent": "base",
+        "translation": { "x": 0, "y": -12, "z": 162 },
+        "orientation": { "type": "ov_degrees", "value": { "x": 0, "y": 0, "z": 1, "th": -90 } }
+      }
+    },
+    {
+      "name": "nav-view", "api": "rdk:component:camera", "model": "viam-labs:nav-stack:nav-camera",
+      "attributes": { "navigation": "nav", "robot_radius_m": 0.12 }
+    }
+  ],
+  "services": [
+    {
+      "name": "slam", "api": "rdk:service:slam", "model": "viam-labs:nav-stack:slam",
+      "attributes": {
+        "base": "base",
+        "movement_sensor": "odometry",
+        "heading_sensor": "odometry",
+        "movement_sensor_yaw_deg": 0,
+        "heading_sensor_yaw_deg": 0,
+        "imu_shm_name": "",
+        "lidars": [{ "name": "lidar", "scan_source": "point_cloud", "shm_name": "" }],
+        "mode": "mapping",
+        "maps_dir": "/root/.viam/nav-stack/maps",
+        "active_map": "home"
+      }
+    },
+    {
+      "name": "nav", "api": "rdk:service:navigation", "model": "viam-labs:nav-stack:navigation",
+      "attributes": {
+        "slam_service": "slam",
+        "base": "base",
+        "kinematics": "omni",
+        "footprint_length_m": 0.20,
+        "footprint_width_m": 0.18,
+        "clearance_m": 0.08,
+        "max_linear_velocity": 0.25,
+        "max_vel_y": 0.2,
+        "max_vel_theta": 1.0
+      }
+    },
+    {
+      "name": "explore", "api": "rdk:service:generic", "model": "viam-labs:nav-stack:explore",
+      "attributes": { "slam_service": "slam", "navigation_service": "nav", "base": "base", "max_linear_mps": 0.25 }
+    }
+  ]
+}
