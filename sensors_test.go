@@ -5,7 +5,6 @@ import (
 	"errors"
 	"reflect"
 	"testing"
-	"time"
 
 	"go.viam.com/rdk/components/movementsensor"
 	"go.viam.com/rdk/components/powersensor"
@@ -127,14 +126,13 @@ func TestIMUProperties(t *testing.T) {
 }
 
 func TestBatteryStale(t *testing.T) {
-	old := staleAfter
-	staleAfter = 30 * time.Millisecond
-	defer func() { staleAfter = old }()
 	_, bat, port := newTestSensors(t)
 	ctx := context.Background()
 	port.send(t, goldenFrame(t, "sys_battery"))
 	eventually(t, func() bool { _, _, err := bat.Voltage(ctx, nil); return err == nil })
-	time.Sleep(60 * time.Millisecond)
+	old := staleAfter
+	staleAfter = 0 // only this goroutine calls fresh
+	defer func() { staleAfter = old }()
 	if _, _, err := bat.Voltage(ctx, nil); err == nil {
 		t.Error("Voltage: want stale error")
 	}

@@ -232,7 +232,11 @@ func TestOdometryEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	yawDeg := ori.OrientationVectorDegrees().Theta
+	ov := ori.OrientationVectorDegrees()
+	yawDeg := ov.Theta
+	if ov.OX != 0 || ov.OY != 0 || ov.OZ != 1 {
+		t.Errorf("orientation axis %+v, want (0,0,1)", ov)
+	}
 	if yawDeg <= 0 {
 		t.Errorf("yaw %v, want > 0 after a CCW gyro rate", yawDeg)
 	}
@@ -271,14 +275,13 @@ func TestOdometryWithoutBaseReadsZeroCommand(t *testing.T) {
 }
 
 func TestOdometryStale(t *testing.T) {
-	old := staleAfter
-	staleAfter = 30 * time.Millisecond
-	defer func() { staleAfter = old }()
 	_, o, port := newTestOdometry(t, BaseConfig{Drive: "mecanum"})
 	ctx := context.Background()
 	port.send(t, imuFrame(0))
 	eventually(t, func() bool { _, err := o.Orientation(ctx, nil); return err == nil })
-	time.Sleep(60 * time.Millisecond)
+	old := staleAfter
+	staleAfter = 0 // only this goroutine calls fresh
+	defer func() { staleAfter = old }()
 	for name, err := range map[string]error{
 		"LinearVelocity":  func() error { _, err := o.LinearVelocity(ctx, nil); return err }(),
 		"AngularVelocity": func() error { _, err := o.AngularVelocity(ctx, nil); return err }(),
