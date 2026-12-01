@@ -118,6 +118,12 @@ func newMentorBase(name resource.Name, cfg BaseConfig, logger logging.Logger) (*
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Drive == "ackermann" {
+		if err := c.claimPWM(steerServoID, name.ShortName()); err != nil {
+			c.release()
+			return nil, err
+		}
+	}
 	b := &mentorBase{
 		Named:  name.AsNamed(),
 		logger: logger,
@@ -137,7 +143,7 @@ func newMentorBase(name resource.Name, cfg BaseConfig, logger logging.Logger) (*
 	}
 	// Known state at start, like Hiwonder's node.
 	if err := b.Stop(context.Background(), nil); err != nil {
-		c.release()
+		b.releaseConn()
 		return nil, err
 	}
 	wd := defaultWatchdogMS
@@ -172,7 +178,7 @@ func (b *mentorBase) sendLocked(vx, vy, w float64) error {
 		}
 		err = errors.Join(
 			wr(funcMotor, motorPayload(rps)),
-			wr(funcPWMServo, servoPayload(steerServoID, benchSteer(pulse))),
+			wr(funcPWMServo, servoPayload(steerServoID, benchSteer(pulse), servoDurationMs)),
 		)
 	}
 	if err == nil {
@@ -242,7 +248,7 @@ func (b *mentorBase) SetPower(_ context.Context, linear, angular r3.Vector, _ ma
 		b.lastCmd, b.moving = time.Now(), false
 		err := errors.Join(
 			b.conn.writeRaw(funcMotor, motorPayload([4]float64{})),
-			b.conn.write(funcPWMServo, servoPayload(steerServoID, benchSteer(steerPulse(clamp1(angular.Z)*b.geo.maxSteer)))),
+			b.conn.write(funcPWMServo, servoPayload(steerServoID, benchSteer(steerPulse(clamp1(angular.Z)*b.geo.maxSteer)), servoDurationMs)),
 		)
 		if err == nil {
 			b.conn.setCmd(0, 0, 0)
@@ -403,7 +409,7 @@ func (b *mentorBase) Close(ctx context.Context) error {
 	b.closeOnce.Do(func() {
 		close(b.closed)
 		b.wg.Wait()
-		err = errors.Join(b.Stop(ctx, nil), b.conn.release())
+		err = errors.Join(b.Stop(ctx, nil), b.releaseConn())
 	})
 	return err
 }
@@ -411,3 +417,11 @@ func (b *mentorBase) Close(ctx context.Context) error {
 // benchSteer mirrors Hiwonder's steering pulse about centre: on the bench A1, their sign steered
 // right for a left command (left is above 1500 µs).
 func benchSteer(pulse float64) uint16 { return uint16(math.Round(3000 - pulse)) }
+
+// releaseConn frees the steering channel (if claimed) and drops the conn reference.
+func (b *mentorBase) releaseConn() error {
+	if b.drive == "ackermann" {
+		b.conn.freePWM(steerServoID, b.Name().ShortName())
+	}
+	return b.conn.release()
+}

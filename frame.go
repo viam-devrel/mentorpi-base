@@ -64,9 +64,9 @@ func motorPayload(rps [4]float64) []byte {
 const servoDurationMs = 20
 
 // servoPayload: 01, duration u16, count=1, id, pulse u16 (µs).
-func servoPayload(id byte, pulseUs uint16) []byte {
+func servoPayload(id byte, pulseUs, durationMs uint16) []byte {
 	data := []byte{0x01}
-	data = binary.LittleEndian.AppendUint16(data, servoDurationMs)
+	data = binary.LittleEndian.AppendUint16(data, durationMs)
 	data = append(data, 1, id)
 	return binary.LittleEndian.AppendUint16(data, pulseUs)
 }

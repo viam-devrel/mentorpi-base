@@ -54,6 +54,9 @@ type conn struct {
 
 	wmu sync.Mutex // serializes frames on the wire
 
+	pwmMu sync.Mutex
+	pwm   map[byte]string // PWM servo channel → owning resource
+
 	imu     atomic.Pointer[sample[[6]float32]] // ax, ay, az (g), gx, gy, gz (deg/s)
 	battery atomic.Pointer[sample[uint16]]     // raw SYS 04 value (assumed mV)
 	readErr atomic.Pointer[error]
@@ -207,4 +210,27 @@ func fresh[T any](c *conn, slot *atomic.Pointer[sample[T]], what string) (T, err
 		return zero, fmt.Errorf("%s data is stale (%s old)", what, age.Round(time.Millisecond))
 	}
 	return s.v, nil
+}
+
+// claimPWM reserves a PWM servo channel for owner, so two components can't drive one servo.
+func (c *conn) claimPWM(ch byte, owner string) error {
+	c.pwmMu.Lock()
+	defer c.pwmMu.Unlock()
+	if prev, ok := c.pwm[ch]; ok {
+		return fmt.Errorf("PWM servo channel %d is already used by %q", ch, prev)
+	}
+	if c.pwm == nil {
+		c.pwm = map[byte]string{}
+	}
+	c.pwm[ch] = owner
+	return nil
+}
+
+// freePWM releases ch if owner holds it; a no-op otherwise, so repeated Closes are safe.
+func (c *conn) freePWM(ch byte, owner string) {
+	c.pwmMu.Lock()
+	defer c.pwmMu.Unlock()
+	if c.pwm[ch] == owner {
+		delete(c.pwm, ch)
+	}
 }

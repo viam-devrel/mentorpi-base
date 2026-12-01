@@ -9,8 +9,8 @@ func TestEncodeMatchesHiwonder(t *testing.T) {
 	cases := map[string][]byte{
 		"motor_mixed": encode(funcMotor, motorPayload([4]float64{-0.6, -0.6, 0.6, 0.6})),
 		"motor_zero":  encode(funcMotor, motorPayload([4]float64{})),
-		"servo3_1500": encode(funcPWMServo, servoPayload(3, 1500)),
-		"servo3_1944": encode(funcPWMServo, servoPayload(3, 1944)),
+		"servo3_1500": encode(funcPWMServo, servoPayload(3, 1500, servoDurationMs)),
+		"servo3_1944": encode(funcPWMServo, servoPayload(3, 1944, servoDurationMs)),
 	}
 	for name, got := range cases {
 		if want := goldenFrame(t, name); !bytes.Equal(got, want) {

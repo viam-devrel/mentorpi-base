@@ -4,13 +4,14 @@
   "visibility": "public",
   "url": "https://github.com/viam-devrel/mentorpi-base",
   "markdown_link": "README.md",
-  "description": "Hiwonder MentorPi M1/A1 base, IMU, battery, odometry and lidar (LD19, YDLIDAR T-mini)",
+  "description": "Hiwonder MentorPi M1/A1 base, IMU, battery, odometry, lidar (LD19, YDLIDAR T-mini) and pan/tilt servos",
   "models": [
     { "api": "rdk:component:base", "model": "devrel:mentorpi:base" },
     { "api": "rdk:component:movement_sensor", "model": "devrel:mentorpi:imu" },
     { "api": "rdk:component:power_sensor", "model": "devrel:mentorpi:battery" },
     { "api": "rdk:component:movement_sensor", "model": "devrel:mentorpi:odometry" },
-    { "api": "rdk:component:camera", "model": "devrel:mentorpi:lidar" }
+    { "api": "rdk:component:camera", "model": "devrel:mentorpi:lidar" },
+    { "api": "rdk:component:servo", "model": "devrel:mentorpi:servo" }
   ],
   "build": {
     "build": "make module.tar.gz",

@@ -63,6 +63,23 @@ Don't point the lidar at the board's port. viam-server runs as root, which can o
 
 Check the vendor and product IDs with `lsusb` first: other CH340 or CP210x devices share them. If so, match `KERNELS==` on the USB port path instead, as Hiwonder's rule does.
 
+### devrel:mentorpi:servo
+
+```json
+{ "channel": 1, "min_angle_deg": 45, "max_angle_deg": 135, "invert": true }
+```
+
+A hobby servo on one of the board's four PWM channels, such as the A1's camera pan (channel 1) and tilt (channel 2).
+
+| Attribute | Default | Notes |
+|---|---|---|
+| `channel` | required | 1–4 |
+| `min_angle_deg`, `max_angle_deg` | 0, 180 | `Move` outside this range returns an error |
+| `invert` | false | sends 180° − angle |
+| `serial_path` | `/dev/ttyACM0` | shares the board connection |
+
+`Move` maps 0–180° to 500–2500 µs and blocks for the board's 100 ms sweep. `Position` is the last commanded angle (the servos have no feedback). A newly configured servo doesn't move until told to. Each channel can belong to one component only: an Ackermann base holds channel 3 for steering, and a second claim fails with an error naming the holder.
+
 ## Navigation (M1)
 
 `fragments/mentorpi-m1-nav.json` sets up the M1 for nav-stack mapping and navigation, and is the source for the Viam fragment `mentorpi-m1-nav`.
