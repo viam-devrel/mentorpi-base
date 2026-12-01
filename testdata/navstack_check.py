@@ -2,8 +2,9 @@
 """Cross-check our odometry/lidar outputs against nav-stack's own parsers (spec 2, Testing).
 
 Usage (from repo root), after `go test -run WriteNavstackInputs -update .`:
-  python3 -m venv /tmp/navcheck && /tmp/navcheck/bin/pip install -r "$NAV/requirements.txt"
-  /tmp/navcheck/bin/python -I testdata/navstack_check.py "$NAV"
+  VENV=$(mktemp -d)/navcheck   # anywhere outside the repo
+  python3 -m venv "$VENV" && "$VENV/bin/pip" install -r "$NAV/requirements.txt"
+  "$VENV/bin/python" -I testdata/navstack_check.py "$NAV"
 
 NAV is a checkout of github.com/viam-labs/nav-stack. Rerun when nav-stack changes.
 """
@@ -22,6 +23,7 @@ sys.path.insert(0, NAV)
 from viam.proto.common import Orientation  # noqa: E402
 
 from src import viam_frames  # noqa: E402
+from src.config import SlamConfig  # noqa: E402
 from src.geom.conversions import parse_pcd  # noqa: E402
 from src.odom import source  # noqa: E402
 
@@ -83,31 +85,32 @@ def forward_drive():
 def heading_degrees():
     ov = D["orientation_ov_deg"]
     o = Orientation(o_x=ov["x"], o_y=ov["y"], o_z=ov["z"], theta=ov["th"])
-    s = Stub(orient=o, readings={"orientation": o, "odom_yaw_deg": D["odom_yaw_deg"]})
+    readings = {"orientation": o}
+    if "odom_yaw_deg" in D:
+        readings["odom_yaw_deg"] = D["odom_yaw_deg"]
+    s = Stub(orient=o, readings=readings)
     yaw, src, _ = asyncio.run(source.read_typed_heading(s))
     want = math.radians(3)
     assert yaw is not None and abs(yaw - want) < 1e-6, f"got {yaw} rad via {src}, want {want}"
     return f"{yaw:.6f} rad via {src}"
 
 
-def lidar_mount():
-    path = os.path.join(HERE, "..", "fragments", "mentorpi-m1-nav.json")
+def lidar_mount(path=os.path.join(HERE, "..", "fragments", "mentorpi-m1-nav.json")):
     if not os.path.exists(path):
-        return "SKIP lidar_mount: fragments/mentorpi-m1-nav.json not found (Task 8)"
-    comp = next(c for c in json.load(open(path))["components"] if c["name"] == "lidar")
-    f = comp["frame"]
-    o = f.get("orientation", {}).get("value", {})
-    pose = NS(
-        x=f.get("translation", {}).get("x", 0), y=f.get("translation", {}).get("y", 0),
-        z=f.get("translation", {}).get("z", 0), o_x=o.get("x", 0), o_y=o.get("y", 0),
-        o_z=o.get("z", 1), theta=o.get("th", 0),
-    )
-    cfgs = [
-        NS(frame=NS(reference_frame="lidar", pose_in_observer_frame=NS(reference_frame="base", pose=pose))),
-        NS(frame=NS(reference_frame="base", pose_in_observer_frame=NS(reference_frame="world", pose=NS(x=0, y=0, z=0, o_x=0, o_y=0, o_z=1, theta=0)))),
-    ]
-    m = viam_frames.pose_of_frame_in_destination(cfgs, "lidar", "base", y_forward_base=True)
-    assert abs(abs(m.theta) - math.pi) < 1e-6 and abs(m.x - -0.012) < 1e-6, f"mount {m}"
+        return "SKIP lidar_mount: fragments/mentorpi-m1-nav.json not found"
+    frag = json.load(open(path))
+    f = next(c for c in frag["components"] if c["name"] == "lidar")["frame"]
+    tr, o = f.get("translation", {}), f.get("orientation", {}).get("value", {})
+    pose = NS(x=tr.get("x", 0), y=tr.get("y", 0), z=tr.get("z", 0),
+              o_x=o.get("x", 0), o_y=o.get("y", 0), o_z=o.get("z", 1), theta=o.get("th", 0))
+    cfgs = [NS(frame=NS(reference_frame="lidar",
+                        pose_in_observer_frame=NS(reference_frame=f["parent"], pose=pose)))]
+    attrs = next(s for s in frag["services"] if s["name"] == "slam")["attributes"]
+    cfg = SlamConfig.from_dict(attrs)
+    viam_frames.apply_framesystem_to_slam_cfg(cfg, cfgs, raw_attrs=attrs)
+    m = cfg.lidars[0]
+    assert abs(abs(m.theta) - math.pi) < 1e-6 and abs(m.x - -0.012) < 1e-6, (
+        f"mount theta={m.theta} x={m.x}")
     return f"theta={m.theta:.4f} x={m.x:.4f}"
 
 

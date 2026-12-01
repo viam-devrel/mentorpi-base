@@ -30,9 +30,18 @@ func TestWriteNavstackInputs(t *testing.T) {
 	small := yawState{yaw: 3 * math.Pi / 180} // the radians-heuristic trap
 	o.conn.yaw.Store(&small)
 
-	lv, _ := o.LinearVelocity(ctx, nil)
-	av, _ := o.AngularVelocity(ctx, nil)
-	ori, _ := o.Orientation(ctx, nil)
+	lv, err := o.LinearVelocity(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	av, err := o.AngularVelocity(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ori, err := o.Orientation(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	readings, err := o.Readings(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +64,10 @@ func TestWriteNavstackInputs(t *testing.T) {
 		"pcd_binary":         pcd.Bytes(), // base64 in JSON
 		"pcd_points_m":       [][]float64{{1, 0, 0}, {0, -1, 0}, {-0.5, 0.5, 0}},
 	}
-	raw, _ := json.MarshalIndent(out, "", " ")
+	raw, err := json.MarshalIndent(out, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile("testdata/navstack_inputs.json", append(raw, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
