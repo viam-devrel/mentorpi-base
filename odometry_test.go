@@ -86,3 +86,15 @@ func TestReleaseStoresZero(t *testing.T) {
 		t.Error("release did not store zero")
 	}
 }
+
+func TestFailedWriteRecordsNoCommand(t *testing.T) {
+	b, port := newTestBase(t, BaseConfig{Drive: "mecanum"})
+	port.w.Close()
+	eventually(t, func() bool { return b.conn.err() != nil })
+	if err := b.SetVelocity(context.Background(), r3.Vector{Y: 100}, r3.Vector{}, nil); err == nil {
+		t.Fatal("expected write error")
+	}
+	if !b.conn.command().isZero() {
+		t.Error("failed write recorded a command")
+	}
+}
