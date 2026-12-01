@@ -149,6 +149,7 @@ func newMentorBase(name resource.Name, cfg BaseConfig, logger logging.Logger) (*
 // sendLocked writes motor (and, on ackermann, steering) frames for a body velocity:
 // vx forward, vy left (m/s), w CCW (rad/s). Scales are applied here. Caller holds b.mu.
 func (b *mentorBase) sendLocked(vx, vy, w float64) error {
+	reqVx, reqVy, reqW := vx, vy, w
 	vx, vy, w = vx*b.linScale, vy*b.linScale, w*b.angScale
 	stopping := vx == 0 && vy == 0 && w == 0
 	// A stop must reach the wire even after a read error; conn.write refuses then.
@@ -169,6 +170,7 @@ func (b *mentorBase) sendLocked(vx, vy, w float64) error {
 	if err == nil {
 		b.lastCmd = time.Now()
 		b.moving = !stopping
+		b.conn.setCmd(reqVx, reqVy, reqW)
 	}
 	return err
 }
@@ -230,10 +232,14 @@ func (b *mentorBase) SetPower(_ context.Context, linear, angular r3.Vector, _ ma
 	if b.drive == "ackermann" && vx == 0 && vy == 0 && w != 0 {
 		b.cancelMoveLocked()
 		b.lastCmd, b.moving = time.Now(), false
-		return errors.Join(
+		err := errors.Join(
 			b.conn.writeRaw(funcMotor, motorPayload([4]float64{})),
 			b.conn.write(funcPWMServo, servoPayload(steerServoID, uint16(math.Round(steerPulse(clamp1(angular.Z)*b.geo.maxSteer))))),
 		)
+		if err == nil {
+			b.conn.setCmd(0, 0, 0)
+		}
+		return err
 	}
 	if err := b.check(vx, vy, w); err != nil {
 		return err

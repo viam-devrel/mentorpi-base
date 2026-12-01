@@ -33,12 +33,24 @@ type sample[T any] struct {
 	at time.Time
 }
 
+// bodyVel is the base's last requested body velocity: vx forward, vy left (m/s), w CCW (rad/s),
+// before linear_scale/angular_scale. zeroSince is when it last became zero; zero time while moving.
+type bodyVel struct {
+	vx, vy, w float64
+	zeroSince time.Time
+}
+
+func (v bodyVel) isZero() bool { return v.vx == 0 && v.vy == 0 && v.w == 0 }
+
 // conn is one open board link shared by every model in the process.
 type conn struct {
 	path string
 	port io.ReadWriteCloser
 	refs int // guarded by registryMu
 	done chan struct{}
+
+	opened time.Time               // when the port was opened; zeroSince before any command
+	cmd    atomic.Pointer[bodyVel] // last requested body velocity; nil = zero since opened
 
 	wmu sync.Mutex // serializes frames on the wire
 
@@ -70,7 +82,7 @@ func acquire(path string) (*conn, error) {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	time.Sleep(settleDelay)
-	c := &conn{path: path, port: port, refs: 1, done: make(chan struct{})}
+	c := &conn{path: path, port: port, refs: 1, done: make(chan struct{}), opened: time.Now()}
 	go c.readLoop()
 	registry[path] = c
 	return c, nil
@@ -92,9 +104,33 @@ func (c *conn) release() error {
 	}
 	// writeRaw, not write: still try to stop the motors after a read error.
 	stopErr := c.writeRaw(funcMotor, motorPayload([4]float64{}))
+	c.setCmd(0, 0, 0)
 	closeErr := c.port.Close()
 	<-c.done
 	return errors.Join(stopErr, closeErr)
+}
+
+// setCmd records a requested body velocity. zeroSince only moves on a nonzero→zero transition,
+// so repeated zero commands (nav-stack parks by resending them) don't restart the stationary clock.
+// ponytail: load-then-store isn't atomic across writers; only one base drives a conn.
+func (c *conn) setCmd(vx, vy, w float64) {
+	next := bodyVel{vx: vx, vy: vy, w: w}
+	if next.isZero() {
+		if prev := c.command(); prev.isZero() {
+			next.zeroSince = prev.zeroSince
+		} else {
+			next.zeroSince = time.Now()
+		}
+	}
+	c.cmd.Store(&next)
+}
+
+// command returns the last requested velocity; before any, zero since the port opened.
+func (c *conn) command() bodyVel {
+	if p := c.cmd.Load(); p != nil {
+		return *p
+	}
+	return bodyVel{zeroSince: c.opened}
 }
 
 func (c *conn) err() error {
