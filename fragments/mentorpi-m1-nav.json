@@ -25,6 +25,15 @@
       }
     },
     {
+      "name": "depth-cam", "api": "rdk:component:camera", "model": "devrel:mentorpi:depth_camera",
+      "attributes": {},
+      "frame": {
+        "parent": "base",
+        "translation": { "x": 0, "y": 75, "z": 95 },
+        "orientation": { "type": "quaternion", "value": { "w": 0.7071068, "x": -0.7071068, "y": 0, "z": 0 } }
+      }
+    },
+    {
       "name": "nav-view", "api": "rdk:component:camera", "model": "viam-labs:nav-stack:nav-camera",
       "attributes": { "navigation": "nav", "robot_radius_m": 0.12 }
     }
@@ -39,7 +48,16 @@
         "movement_sensor_yaw_deg": 0,
         "heading_sensor_yaw_deg": 0,
         "imu_shm_name": "",
-        "lidars": [{ "name": "lidar", "scan_source": "point_cloud", "shm_name": "" }],
+        "lidars": [
+          { "name": "lidar", "scan_source": "point_cloud", "shm_name": "" },
+          {
+            "name": "depth-cam", "scan_source": "point_cloud", "obstacles_only": true,
+            "cloud_frame": "camera_optical", "shm_name": "",
+            "min_range": 0.15, "max_range": 3.0, "z_min": 0.03, "z_max": 0.3,
+            "fov_deg": 57, "vfov_deg": 45,
+            "mount": { "x": 0.075, "y": 0, "z": 0.095, "theta": 0 }
+          }
+        ],
         "mode": "mapping",
         "maps_dir": "/root/.viam/nav-stack/maps",
         "active_map": "home"
@@ -56,7 +74,8 @@
         "clearance_m": 0.08,
         "max_linear_velocity": 0.25,
         "max_vel_y": 0.2,
-        "max_vel_theta": 0.5
+        "max_vel_theta": 0.5,
+        "obstacles_only_rate_hz": 2
       }
     },
     {
