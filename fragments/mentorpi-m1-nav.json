@@ -56,7 +56,7 @@
         "clearance_m": 0.08,
         "max_linear_velocity": 0.25,
         "max_vel_y": 0.2,
-        "max_vel_theta": 1.0
+        "max_vel_theta": 0.5
       }
     },
     {
