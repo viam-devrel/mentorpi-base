@@ -102,6 +102,10 @@ There are no wheel encoders, so this is dead reckoning. While the base has been 
 
 Works with the LDROBOT LD19 and the YDLIDAR T-mini Plus/Pro, both at 230400 baud. The protocol is detected from the first valid packet. `GetPointCloud` returns the latest full revolution (~10 Hz). In the lidar's own frame, +X is the lidar's 0° mark and +Y is 90° counterclockwise from it. Place it on the robot with the component's frame config (see `fragments/mentorpi-m1-nav.json`).
 
+### DoCommand
+
+`{"command": "get_laser_scan"}` returns the latest revolution in the shape [nav-stack](https://github.com/viam-labs/nav-stack) reads with `scan_source: "get_laser_scan"` (or `"auto"`): `{"scans": [{"topic": "scan", "age_s": …, "message": {…}}]}`. The message is a ROS-style LaserScan in the lidar's frame: 720 ranges in metres at 0.5° steps, counter-clockwise from `angle_min` = −π, 0 where there was no return. `age_s` is how long ago the revolution completed. nav-stack places the scan by the lidar's frame config, like the point cloud.
+
 ### Device path
 
 The MentorPi M1's T-mini sits behind a CH340 adapter (`1a86:7523`), and an LD19 uses a CP2102 (`10c4:ea60`). Both show up as `ttyUSB*`. If another USB serial device could take `ttyUSB0`, pin the lidar with a udev symlink and set `serial_path` to it:
@@ -168,7 +172,7 @@ A hobby servo on one of the board's four PWM channels. On the A1, the camera pan
 
 `fragments/mentorpi-m1-nav.json` sets up the M1 for nav-stack mapping and navigation, and is the source for the Viam fragment `mentorpi-m1-nav`.
 Override `serial_path` for `base` and `lidar` if your devices enumerate elsewhere, and the `slam` `mode` (`mapping` to `localizing`), with fragment overrides.
-The A1 is not supported by nav-stack (no Ackermann planner).
+The fragment is M1-only. nav-stack has since added car-like (Ackermann) bases, but the A1 hasn't been set up or tested with it.
 
 ## Setup notes
 

@@ -54,28 +54,26 @@ func init() {
 }
 
 type revolution struct {
-	points []r3.Vector // lidar frame, mm
+	points []ldPoint // clockwise degrees and mm, as measured
 	at     time.Time
 }
 
 // ldAssembler groups packets into revolutions: a packet whose start angle is below the previous
 // packet's closes the current revolution.
 type ldAssembler struct {
-	cur       []r3.Vector
+	cur       []ldPoint
 	prevStart float64
 	started   bool
 }
 
 // add folds in a packet and returns the finished revolution when this packet closes one.
-func (a *ldAssembler) add(pk ldPacket) []r3.Vector {
-	var done []r3.Vector
+func (a *ldAssembler) add(pk ldPacket) []ldPoint {
+	var done []ldPoint
 	if a.started && pk.start < a.prevStart && len(a.cur) > 0 {
-		done, a.cur = a.cur, make([]r3.Vector, 0, len(a.cur))
+		done, a.cur = a.cur, make([]ldPoint, 0, len(a.cur))
 	}
 	a.started, a.prevStart = true, pk.start
-	for _, p := range pk.points {
-		a.cur = append(a.cur, ldToXY(p))
-	}
+	a.cur = append(a.cur, pk.points...)
 	return done
 }
 
@@ -157,7 +155,7 @@ func (l *serialLidar) NextPointCloud(context.Context, map[string]interface{}) (p
 	}
 	pc := pointcloud.NewBasicEmpty()
 	for _, p := range r.points {
-		if err := pc.Set(p, nil); err != nil {
+		if err := pc.Set(ldToXY(p), nil); err != nil {
 			return nil, err
 		}
 	}
@@ -184,4 +182,54 @@ func (l *serialLidar) Close(context.Context) error {
 		<-l.done
 	})
 	return err
+}
+
+// get_laser_scan, for nav-stack: one revolution as a ROS-style LaserScan in the lidar frame.
+const (
+	scanBins = 720 // 0.5°: finer than either lidar's ~0.8–0.9° spacing
+	// Fixed, not the component name: nav-stack treats a frame containing "front"/"back" and
+	// "laser" as a MiR250 laser with a hard-coded mount.
+	scanFrameID = "mentorpi_lidar"
+)
+
+func (l *serialLidar) DoCommand(_ context.Context, cmd map[string]interface{}) (map[string]interface{}, error) {
+	if cmd["command"] != "get_laser_scan" {
+		return nil, fmt.Errorf("unknown command %v (supported: get_laser_scan)", cmd["command"])
+	}
+	r, err := l.latest()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{"scans": []interface{}{map[string]interface{}{
+		"topic":   "scan",
+		"age_s":   time.Since(r.at).Seconds(),
+		"message": laserScan(r.points),
+	}}}, nil
+}
+
+// laserScan bins returns by counter-clockwise angle from −π (the frame's −X axis), in metres;
+// 0 means no return, and the nearest return wins a bin.
+func laserScan(pts []ldPoint) map[string]interface{} {
+	inc := 2 * math.Pi / scanBins
+	ranges := make([]float64, scanBins)
+	for _, p := range pts {
+		th := math.Remainder(-p.angle*math.Pi/180, 2*math.Pi) // clockwise → CCW, in [−π, π]
+		i := int(math.Round((th+math.Pi)/inc)) % scanBins
+		if d := float64(p.distMM) / 1000; ranges[i] == 0 || d < ranges[i] {
+			ranges[i] = d
+		}
+	}
+	out := make([]interface{}, scanBins)
+	for i, d := range ranges {
+		out[i] = d
+	}
+	return map[string]interface{}{
+		"header":          map[string]interface{}{"frame_id": scanFrameID},
+		"angle_min":       -math.Pi,
+		"angle_max":       math.Pi - inc,
+		"angle_increment": inc,
+		"range_min":       0.02,
+		"range_max":       16.0, // both are rated to 12 m; the T-mini returned 13 m on the bench
+		"ranges":          out,
+	}
 }

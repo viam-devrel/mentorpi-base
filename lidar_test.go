@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/golang/geo/r3"
 	"go.viam.com/rdk/components/camera"
 	"go.viam.com/rdk/pointcloud"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func newTestLidar(t *testing.T) (*serialLidar, *fakePort) {
@@ -156,7 +158,7 @@ func TestLidarGoldenCapture(t *testing.T) {
 	}
 	var dec ldDecoder
 	var asm ldAssembler
-	var revs [][]r3.Vector
+	var revs [][]ldPoint
 	for _, pk := range dec.feed(raw) {
 		if rev := asm.add(pk); rev != nil {
 			revs = append(revs, rev)
@@ -185,5 +187,80 @@ func TestLidarStartsAndStopsScan(t *testing.T) {
 	defer port.mu.Unlock()
 	if want := append(append([]byte(nil), ydStartScan...), ydStopScan...); !bytes.Equal(port.out.Bytes(), want) {
 		t.Fatalf("after close wrote % x, want % x", port.out.Bytes(), want)
+	}
+}
+
+// scanOf fetches get_laser_scan and returns its single scan message, ranges and age.
+func scanOf(t *testing.T, l *serialLidar) (map[string]interface{}, []float64, float64) {
+	t.Helper()
+	out, err := l.DoCommand(context.Background(), map[string]interface{}{"command": "get_laser_scan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := structpb.NewStruct(out); err != nil { // DoCommand replies travel as a Struct
+		t.Fatalf("reply is not Struct-encodable: %v", err)
+	}
+	scans, ok := out["scans"].([]interface{})
+	if !ok || len(scans) != 1 {
+		t.Fatalf("scans = %#v", out["scans"])
+	}
+	entry := scans[0].(map[string]interface{})
+	msg := entry["message"].(map[string]interface{})
+	raw := msg["ranges"].([]interface{})
+	ranges := make([]float64, len(raw))
+	for i, r := range raw {
+		ranges[i] = r.(float64)
+	}
+	return msg, ranges, entry["age_s"].(float64)
+}
+
+// get_laser_scan serves nav-stack's LaserScan shape: CCW angles from −π, metres, 0 = no return.
+func TestLidarLaserScan(t *testing.T) {
+	l, port := newTestLidar(t)
+	if _, err := l.DoCommand(context.Background(), map[string]interface{}{"command": "get_laser_scan"}); err == nil {
+		t.Fatal("want no-data error before the first revolution")
+	}
+	d := allDist(0)
+	d[0] = 1000
+	port.send(t, ldTestPacket(9000, 9000, d)) // one return at 90° clockwise = −90° CCW
+	d[0] = 2000
+	port.send(t, ldTestPacket(18000, 18000, d)) // 180°: ±π, the first bin
+	d[0], d[1] = 1500, 700
+	port.send(t, ldTestPacket(34000, 34010, d))  // two returns in one bin (340°, 340.1°): nearest wins
+	port.send(t, ldTestPacket(0, 0, allDist(0))) // wrap closes the revolution
+	eventually(t, func() bool { _, err := l.NextPointCloud(context.Background(), nil); return err == nil })
+
+	msg, ranges, age := scanOf(t, l)
+	inc := 2 * math.Pi / 720
+	if len(ranges) != 720 || msg["angle_min"] != -math.Pi || math.Abs(msg["angle_increment"].(float64)-inc) > 1e-12 {
+		t.Fatalf("shape: %d ranges, angle_min %v, increment %v", len(ranges), msg["angle_min"], msg["angle_increment"])
+	}
+	if f := msg["header"].(map[string]interface{})["frame_id"]; f != "mentorpi_lidar" {
+		t.Errorf("frame_id %v", f)
+	}
+	if age < 0 || age > 1 {
+		t.Errorf("age_s %v", age)
+	}
+	bin := func(ccwDeg float64) int { return int(math.Round((ccwDeg*math.Pi/180+math.Pi)/inc)) % 720 }
+	for _, c := range []struct {
+		ccw  float64
+		want float64
+	}{{-90, 1.0}, {-180, 2.0}, {20, 0.7}} {
+		if got := ranges[bin(c.ccw)]; got != c.want {
+			t.Errorf("range at %v° CCW = %v, want %v", c.ccw, got, c.want)
+		}
+	}
+	nonzero := 0
+	for _, r := range ranges {
+		if r != 0 {
+			nonzero++
+		}
+	}
+	if nonzero != 3 {
+		t.Errorf("%d non-zero bins, want 3", nonzero)
+	}
+
+	if _, err := l.DoCommand(context.Background(), map[string]interface{}{"command": "reboot"}); err == nil {
+		t.Error("unknown command: want error")
 	}
 }
