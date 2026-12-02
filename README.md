@@ -136,7 +136,7 @@ Disable any webcam component using the same device first; the camera can only be
 
 ### Behaviour
 
-The M1's Angstrong HP60C RGB-D camera. The camera's images arrive flipped top to bottom, so every output is flipped back.
+The M1's Angstrong HP60C RGB-D camera. The camera's colour JPEG arrives flipped top to bottom, so it is flipped back; depth is already upright.
 
 - `color`: the camera's 640x480 JPEG, flipped and re-encoded.
 - `depth`: 640x480 depth in mm, aligned to the colour image.

@@ -96,9 +96,10 @@ func newTestDepthCam(t *testing.T, frame []byte) (*depthCamera, *fakeFrames) {
 	return cam, src
 }
 
-// The HP60C's images are vertically flipped (checked on the M1: a can's label read upside down,
-// and still backwards after a 180° rotation), so every output is flipped top to bottom. Depth
-// varies in both axes so a 180° rotation would fail too.
+// The HP60C's JPEG is vertically flipped (checked on the M1: a can's label read upside down, and
+// still backwards after a 180° rotation), so the colour output is flipped top to bottom. Depth is
+// already upright (on the M1 the near floor is at the bottom) and is not flipped. Depth varies in
+// both axes so a 180° rotation would fail too.
 func TestDepthCamImages(t *testing.T) {
 	jpg := bandsJPEG(t, color.RGBA{220, 30, 30, 255}, color.RGBA{30, 30, 220, 255}) // sensor: red top, blue bottom
 	quadrants := func(r, c int) uint16 {
@@ -143,9 +144,9 @@ func TestDepthCamImages(t *testing.T) {
 	if !ok || imgs[1].MimeType() != "image/vnd.viam.dep" {
 		t.Fatalf("depth is %T %q", di, imgs[1].MimeType())
 	}
-	// Top-left of the output is the sensor's bottom-left (2000); top-right its bottom-right (2500).
-	if tl, tr, bl := dm.GetDepth(100, 100), dm.GetDepth(540, 100), dm.GetDepth(100, 380); tl != 2000 || tr != 2500 || bl != 1000 {
-		t.Errorf("depth top-left %d top-right %d bottom-left %d, want 2000, 2500, 1000", tl, tr, bl)
+	// Depth keeps the sensor's orientation: top-left 1000, top-right 1500, bottom-left 2000.
+	if tl, tr, bl := dm.GetDepth(100, 100), dm.GetDepth(540, 100), dm.GetDepth(100, 380); tl != 1000 || tr != 1500 || bl != 2000 {
+		t.Errorf("depth top-left %d top-right %d bottom-left %d, want 1000, 1500, 2000", tl, tr, bl)
 	}
 	if meta.CapturedAt.IsZero() {
 		t.Error("CapturedAt not set")
@@ -161,11 +162,12 @@ func TestDepthCamImages(t *testing.T) {
 }
 
 func TestDepthCamPointCloudAndProperties(t *testing.T) {
-	// Equal f: the point's colour pixel is its depth pixel. Red left half, blue right half.
+	// Equal f: the point's colour pixel is its depth pixel, read from the flipped JPEG's mirrored
+	// row. JPEG red top, blue bottom: depth row 400 (bottom) reads JPEG row 79, red.
 	c := testCalib(500, 500)
-	jpg := halvesJPEG(t, color.RGBA{220, 30, 30, 255}, color.RGBA{30, 30, 220, 255})
+	jpg := bandsJPEG(t, color.RGBA{220, 30, 30, 255}, color.RGBA{30, 30, 220, 255})
 	only := func(r, col int) uint16 {
-		if r == 400 && col == 100 { // a swapped (v, u) lookup would land at x=400, in the blue half
+		if r == 400 && col == 100 {
 			return 1500
 		}
 		return 0
@@ -180,13 +182,13 @@ func TestDepthCamPointCloudAndProperties(t *testing.T) {
 		t.Fatalf("%d points, want 1", pc.Size())
 	}
 	// Sensor pixel (r=400, c=100) is at x = (100−320)/500·1500 = −660, y = (400−240)/500·1500 = 480
-	// in the sensor's frame; the vertical flip negates y only. Its colour is the sensor pixel's (red).
-	d, ok := pc.At(-660, -480, 1500)
+	// in the optical frame (y down, so a low point has positive y).
+	d, ok := pc.At(-660, 480, 1500)
 	if !ok || !d.HasColor() {
-		t.Fatal("no coloured point at (-660,-480,1500)")
+		t.Fatal("no coloured point at (-660,480,1500)")
 	}
 	if r, g, b := d.RGB255(); r < 180 || g > 80 || b > 80 {
-		t.Errorf("point colour %d,%d,%d, want red (the sensor's left half)", r, g, b)
+		t.Errorf("point colour %d,%d,%d, want red (JPEG row 79, mirrored from 400)", r, g, b)
 	}
 
 	p, err := cam.Properties(ctx)
@@ -194,8 +196,8 @@ func TestDepthCamPointCloudAndProperties(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := p.IntrinsicParams
-	// Flipped vertically: the principal point's y mirrors to 479 − 240.
-	if !p.SupportsPCD || in == nil || in.Fx != 500 || in.Ppx != 320 || in.Ppy != 239 || in.Width != 640 || in.Height != 480 {
+	// The calibration's principal point is in the upright frame the colour output uses.
+	if !p.SupportsPCD || in == nil || in.Fx != 500 || in.Ppx != 320 || in.Ppy != 240 || in.Width != 640 || in.Height != 480 {
 		t.Errorf("properties %+v intrinsics %+v", p, in)
 	}
 
@@ -320,7 +322,7 @@ func TestDepthCamPropertiesAreColour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if in := p2.IntrinsicParams; in == nil || in.Fx != 665 || in.Fy != 665 || in.Ppx != 320 || in.Ppy != 239 {
+	if in := p2.IntrinsicParams; in == nil || in.Fx != 665 || in.Fy != 665 || in.Ppx != 320 || in.Ppy != 240 {
 		t.Errorf("intrinsics %+v, want the colour camera's (fx 665)", in)
 	}
 }

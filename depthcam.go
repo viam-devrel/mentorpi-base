@@ -185,8 +185,8 @@ func (c *depthCamera) Images(_ context.Context, filter []string, _ map[string]in
 	if wantDepth {
 		reg, _ := register(depthMM(f.f.depthRaw), f.f.calib, false)
 		dm := rimage.NewEmptyDepthMap(hpWidth, hpHeight)
-		for i, v := range reg { // flipped top to bottom, like the colour image
-			dm.Set(i%hpWidth, hpHeight-1-i/hpWidth, rimage.Depth(v))
+		for i, v := range reg { // already upright: only the JPEG arrives flipped
+			dm.Set(i%hpWidth, i/hpWidth, rimage.Depth(v))
 		}
 		ni, err := camera.NamedImageFromImage(dm, "depth", utils.MimeTypeRawDepth, data.Annotations{})
 		if err != nil {
@@ -198,8 +198,8 @@ func (c *depthCamera) Images(_ context.Context, filter []string, _ map[string]in
 }
 
 // NextPointCloud returns one point per depth sample, in mm in the colour optical frame
-// (x right, y down, z forward), coloured from the JPEG. The sensor's y is negated to match the
-// vertically flipped images.
+// (x right, y down, z forward), coloured from the JPEG. The depth sensor is upright; the JPEG
+// arrives flipped top to bottom, so colour is read from the mirrored row.
 func (c *depthCamera) NextPointCloud(context.Context, map[string]interface{}) (pointcloud.PointCloud, error) {
 	f, err := c.frame()
 	if err != nil {
@@ -212,9 +212,9 @@ func (c *depthCamera) NextPointCloud(context.Context, map[string]interface{}) (p
 	}
 	pc := pointcloud.NewBasicPointCloud(len(pts))
 	for _, p := range pts {
-		r, g, b, _ := img.At(p.u, p.v).RGBA()
+		r, g, b, _ := img.At(p.u, hpHeight-1-p.v).RGBA()
 		col := color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 255}
-		if err := pc.Set(r3.Vector{X: p.x, Y: -p.y, Z: p.z}, pointcloud.NewColoredData(col)); err != nil {
+		if err := pc.Set(r3.Vector{X: p.x, Y: p.y, Z: p.z}, pointcloud.NewColoredData(col)); err != nil {
 			return nil, err
 		}
 	}
@@ -228,7 +228,7 @@ func (c *depthCamera) Properties(context.Context) (camera.Properties, error) {
 		ImageType:   camera.ColorStream,
 		IntrinsicParams: &transform.PinholeCameraIntrinsics{
 			Width: hpWidth, Height: hpHeight, Fx: k.fx, Fy: k.fy,
-			Ppx: k.cx, Ppy: hpHeight - 1 - k.cy, // principal point of the flipped image
+			Ppx: k.cx, Ppy: k.cy,
 		},
 		MimeTypes: []string{utils.MimeTypeJPEG, utils.MimeTypeRawDepth},
 	}, nil

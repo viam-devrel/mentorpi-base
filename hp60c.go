@@ -191,9 +191,9 @@ func register(depth []uint16, c hpCalib, withPoints bool) ([]uint16, []hpPoint) 
 }
 
 // flipVertical mirrors a decoded image top to bottom. The HP60C's images are vertically flipped
-// (on the M1 a can's label read upside down, and still backwards after a 180° rotation), so every
-// output is flipped. The JPEG decoder gives *image.YCbCr; its planes are flipped directly
-// (exact for 4:2:2 and 4:2:0 when the height is even, which 480 is).
+// (on the M1 a can's label read upside down, and still backwards after a 180° rotation), so the
+// colour output is flipped. Depth is already upright. The JPEG decoder gives *image.YCbCr; its
+// planes are flipped directly (exact for 4:2:2 and 4:2:0 when the height is even, which 480 is).
 func flipVertical(src image.Image) image.Image {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
